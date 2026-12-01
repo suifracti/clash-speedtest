@@ -8,6 +8,15 @@ import (
 )
 
 const previousAttemptOrder = ` ORDER BY COALESCE(a.finished_at,a.started_at,a.requested_at) DESC,a.attempt_id DESC LIMIT 1`
+const observedPathFields = "method interface dns_mode dns_bind_verified socket_bind_verified address_family address_source"
+
+func sameObservedPath(where string, args []any, savedPath string, currentPath string) (string, []any) {
+	for _, field := range strings.Fields(observedPathFields) {
+		where += ` AND json_extract(` + savedPath + `,'$.` + field + `') IS json_extract(?,'$.` + field + `')`
+		args = append(args, currentPath)
+	}
+	return where, args
+}
 
 // Compare frozen rule fields rather than names or other presentation text.
 func previousAttemptWhere(profile, node, identity, revision, source, id string, at time.Time, rule any, fields []string) (string, []any, error) {
@@ -25,6 +34,11 @@ func previousAttemptWhere(profile, node, identity, revision, source, id string, 
 }
 
 func (d *DB) PreviousWorkbenchDownloadAttempt(ctx context.Context, current *WorkbenchDownloadAttempt) (*WorkbenchDownloadAttempt, error) {
+	// v3 was written both before and after connection/body budgets split.
+	// A matching v3 snapshot therefore cannot establish the same conditions.
+	if current.Rule.RuleVersion == 3 {
+		return nil, nil
+	}
 	at := current.RequestedAt
 	if current.FinishedAt != nil {
 		at = *current.FinishedAt
@@ -52,10 +66,7 @@ func (d *DB) PreviousWorkbenchDownloadAttempt(ctx context.Context, current *Work
 	if err != nil {
 		return nil, err
 	}
-	for _, field := range strings.Fields("method interface dns_mode dns_bind_verified socket_bind_verified address_family address_source") {
-		where += ` AND json_extract(COALESCE(r.result_json,a.staged_result_json),'$.network_path.` + field + `') IS json_extract(?,'$.` + field + `')`
-		args = append(args, string(pathJSON))
-	}
+	where, args = sameObservedPath(where, args, `json_extract(r.result_json,'$.network_path')`, string(pathJSON))
 	where += previousAttemptOrder
 	previous, err := d.getWorkbenchDownloadAttempt(ctx, where, args...)
 	if err == ErrWorkbenchDownloadAttemptNotFound {
@@ -73,6 +84,18 @@ func (d *DB) PreviousPublicServiceAttempt(ctx context.Context, current *PublicSe
 	if err != nil {
 		return nil, err
 	}
+	// Newer service results store observed path JSON inside the string map.
+	// Malformed/absent paths are unknown, not equivalent to recorded paths.
+	path := "null"
+	if current.Result != nil {
+		if raw := current.Result.Details["network_path"]; json.Valid([]byte(raw)) {
+			path = raw
+		}
+	}
+	const savedPath = `json_extract(r.result_json,'$.details.network_path')`
+	where = strings.TrimSuffix(where, previousAttemptOrder)
+	where, args = sameObservedPath(where, args, `CASE WHEN json_valid(`+savedPath+`) THEN `+savedPath+` END`, path)
+	where += previousAttemptOrder
 	previous, err := d.getPublicServiceAttempt(ctx, where, args...)
 	if err == ErrPublicServiceAttemptNotFound {
 		return nil, nil

@@ -66,6 +66,21 @@ it('counts latency samples with no response, excluding cancelled and unexecuted 
  expect(document.body.textContent).toContain('2 / 2 次无响应 · 2 轮完全无响应')
 })
 
+it('shows the saved v3 download but does not request a same-condition comparison',async()=>{
+ const at='2026-11-20T12:00:00Z'
+ const attempt:Attempt={...node,attempt_id:'v3',request_id:'v3',node_type:'ss',requested_at:at,execution_state:'completed',persistence_state:'saved',rule:{target_url:'https://fixture.invalid',method:'GET',rule_version:3,maximum_bytes:1024*1024,maximum_duration_ns:10e9},result:{outcome:'time_limit',bytes_read:1024*1024,duration_ns:1e9,phase_timings_ns:{response_body:1e9},finished_at:at}}
+ vi.mocked(api.attemptHistory).mockResolvedValue({attempts:[attempt],has_more:false,complete:true})
+ const readPrevious=vi.spyOn(api,'previousAttempt').mockResolvedValue(null)
+ try{
+  wrapper=mount(NodeDetailModal,{props:{node,initialProject:'download'},attachTo:document.body,global:{provide:{[workspaceKey as symbol]:w}}})
+  await flushPromises()
+  expect(document.querySelector('dialog tbody')?.textContent).toContain('1.00 MiB/s')
+  ;(document.querySelector('dialog tbody button') as HTMLButtonElement).click();await flushPromises()
+  expect(document.querySelector('.record-comparison')?.textContent).toContain('旧版未记录预算口径，无法确认同条件')
+  expect(readPrevious).not.toHaveBeenCalled()
+ }finally{readPrevious.mockRestore()}
+})
+
 it('opens previously saved unlock rounds from both directories even when the nodes are no longer current',async()=>{
  const started_at='2026-11-18T06:54:00Z'
  const round={round_id:'unlock-round',started_at,state:'finished',node_count:1,latency_count:0,download_count:0,service_count:2,service_ids:['chatgpt_unlock','hulu_jp_unlock']}

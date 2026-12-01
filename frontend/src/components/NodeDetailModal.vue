@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {nodeDisplayName} from '../nodePresentation'
-import {downloadGroup,serviceAvailability} from '../sharedResults'
+import {downloadBudgetAmbiguous,downloadGroup,serviceAvailability} from '../sharedResults'
 import {attemptTone,serviceConclusion} from '../measurementRounds'
 import UiSelect from './UiSelect.vue'
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
@@ -77,9 +77,10 @@ const siteStats=computed(()=>targets.map(t=>{
 }))
 async function retry(a:Attempt){const token=version,kind=project.value as 'download'|'service',n={...nodeScope.value};try{const saved=await api.attemptAction(kind,a.attempt_id,n,'retry-save',a.service_id);if(token!==version)return;record.value=saved;await load()}catch(e){if(token===version)error.value=e instanceof Error?e.message:String(e)}}
 const previous=ref<Attempt|null>(null),compareLoading=ref(false),compareError=ref('')
+const compareBudgetUnknown=computed(()=>project.value==='download'&&downloadBudgetAmbiguous(record.value))
 watch(record,async current=>{
- previous.value=null;compareError.value='';compareLoading.value=!!current
- if(!current)return
+ previous.value=null;compareError.value='';compareLoading.value=!!current&&!compareBudgetUnknown.value
+ if(!current||compareBudgetUnknown.value)return
  try{const result=await api.previousAttempt(project.value as 'download'|'service',current.attempt_id,current);if(record.value===current)previous.value=result}
  catch(e){if(record.value===current)compareError.value=e instanceof Error?e.message:String(e)}
  finally{if(record.value===current)compareLoading.value=false}
@@ -131,7 +132,7 @@ const comparison=computed(()=>{
         <section v-if="record&&selectedRecordPoint&&project!=='latency'" class="measurement-detail">
           <header class="selected-record-heading"><h3>记录详情</h3><button class="text-button" @click="record=null">收起详情</button></header>
           <p class="selected-record-meta">{{date(record.finished_at||record.requested_at)}} · {{triggerLabel(record.trigger_type)}} · {{record.round_id?`轮次 ${record.round_id}`:'轮次关联未知'}}</p>
-<section class="record-comparison" aria-label="和上次比"><h3>和上次比</h3><p v-if="compareLoading">读取上次记录中…</p><p v-else-if="compareError" class="inline-error">对比读取失败：{{compareError}}</p><template v-else-if="previous"><p>{{comparison}}</p><small class="muted">同一节点、配置和检测规则 · 上次 {{date(previous.finished_at||previous.requested_at)}}</small></template><p v-else class="muted">没有更早的同条件记录</p></section>
+<section class="record-comparison" aria-label="和上次比"><h3>和上次比</h3><p v-if="compareBudgetUnknown" class="muted">旧版未记录预算口径，无法确认同条件</p><p v-else-if="compareLoading">读取上次记录中…</p><p v-else-if="compareError" class="inline-error">对比读取失败：{{compareError}}</p><template v-else-if="previous"><p>{{comparison}}</p><small class="muted">同一节点、配置和检测规则 · 上次 {{date(previous.finished_at||previous.requested_at)}}</small></template><p v-else class="muted">没有更早的同条件记录</p></section>
           <MeasurementResults :point="selectedRecordPoint" :project="project" embedded/>
           <p v-if="record.persistence_error&&record.persistence_state!=='failed'" class="inline-warning">{{record.persistence_error}}</p>
           <div v-if="record.persistence_state==='failed'" class="record-save-actions"><button v-if="record.result" class="button ghost" @click="retry(record)">重试保存</button><span v-else class="muted small">原结果无法恢复</span></div>

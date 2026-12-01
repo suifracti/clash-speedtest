@@ -53,6 +53,9 @@ it('includes recorded address family and source in download and service comparis
 it('preserves download values but excludes unknown route evidence from numeric ranking',()=>{
  const download=(path:NetworkPath):Attempt=>({...attempt('download',path),rule:{target_url:url,method:'GET',rule_version:1,maximum_bytes:1048576,maximum_duration_ns:1000000000,network_path_method:path.method,physical_interface:path.interface,dns_mode:path.dns_mode},result:{outcome:'byte_limit',bytes_read:1048576,duration_ns:1000000000,phase_timings_ns:{response_body:1000000000},finished_at:'2026-10-09T00:00:01Z',network_path:path}})
  expect(downloadGroup(download(route('IPv4','A'))).comparable).toBe(true)
+ const old=download(route('IPv4','A'))
+ const ambiguous=downloadGroup({...old,rule:{...old.rule,rule_version:3}})
+ expect(ambiguous).toMatchObject({kind:'full',comparable:false,label:expect.stringContaining('旧版预算口径未记录')})
  expect(downloadGroup(download(route())).comparable).toBe(false)
  expect(downloadGroup(download({...route('IPv4','A'),method:''})).comparable).toBe(false)
 })
