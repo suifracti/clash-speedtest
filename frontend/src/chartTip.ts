@@ -113,10 +113,14 @@ export function keepUnlockChartTip(){
 export function leaveUnlockChartTip(event:MouseEvent|FocusEvent){
  const opened=activeChartTip.value,panel=unlockPanel(),target=event.relatedTarget
  if(opened?.kind!=='unlock-detail'||(event.currentTarget!==unlockAnchor&&event.currentTarget!==panel))return
- if(target instanceof Node&&(unlockAnchor?.contains(target)||panel?.contains(target)))return
+ const inTip=(node:Node|null)=>!!node&&(unlockAnchor?.contains(node)||panel?.contains(node))
+ if(target instanceof Node&&inTip(target))return
  keepUnlockChartTip()
  // The trigger and the teleported panel are separated by a small visual gap.
- unlockCloseTimer=setTimeout(()=>{if(activeChartTip.value===opened)hideChartTip()},240)
+ unlockCloseTimer=setTimeout(()=>{
+  if(activeChartTip.value!==opened||inTip(document.activeElement)||unlockAnchor?.matches(':hover')||panel?.matches(':hover'))return
+  hideChartTip()
+ },240)
 }
 
 export function focusUnlockChartTip(event:KeyboardEvent){
