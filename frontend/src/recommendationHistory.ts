@@ -14,7 +14,7 @@ export function recommendationHistory(workspace:object){
   current:(scope:string)=>cache.last?.scope===scope?cache.last:undefined,
   read(scope:string,nodes:NodeOption[],force:boolean){
    if(cache.pending?.scope===scope)return cache.pending.task
-   if(!force&&cache.last?.scope===scope&&Date.now()-cache.last.loadedAt<freshnessMs)return Promise.resolve(cache.last)
+   if(!force&&cache.last?.scope===scope&&Date.now()-cache.last.loadedAt<freshnessMs&&Object.values(cache.last.data).every(e=>e.complete))return Promise.resolve(cache.last)
    const until=new Date().toISOString()
    const since=new Date(Date.parse(until)-7*86400000).toISOString()
    const task=readQualityBatch(nodes,since,until).then(data=>{

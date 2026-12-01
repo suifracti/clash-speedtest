@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import {computed,nextTick,onMounted,ref,watch} from 'vue'
+import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {ascending} from '../columnSort'
 import {api} from '../api'
 import {useWorkspace} from '../workspace'
-import {bytes,date,isNotice,key,type Settings} from '../domain'
+import {bytes,date,isNotice,key} from '../domain'
 import {nodeDisplayName,nodeRegionLabel} from '../nodePresentation'
 import {airportBeats,airportFaults,beatTone,type AirportBeat} from '../airportPulse'
 import type {QualityEvidence} from '../nodeQuality'
@@ -15,7 +15,14 @@ import {hideHoverTip,showHoverTip} from '../hoverTip'
 import TrendChart from './TrendChart.vue'
 import UiSelect from './UiSelect.vue'
 const props=defineProps<{initialAirportId?:string}>(),emit=defineEmits<{'airport-change':[id:string]}>()
-const w=useWorkspace(),airport=ref(props.initialAirportId||w.airports.value[0]?.id||''),data=ref<Record<string,QualityEvidence>>({}),usage=ref<UsageReport|null>(null),settings=ref<Settings|null>(null),price=ref(0),savingPrice=ref(false),busy=ref(false),error=ref(''),selectedBeat=ref<AirportBeat|null>(null)
+const w=useWorkspace(),airport=ref(props.initialAirportId||w.airports.value[0]?.id||''),data=ref<Record<string,QualityEvidence>>({}),usage=ref<UsageReport|null>(null),price=ref<number|null>(null),savingPrice=ref(false),busy=ref(false),selectedBeat=ref<AirportBeat|null>(null)
+const readLabels={history:'检测历史',usage:'用量',settings:'月费设置'}
+type ReportSource=keyof typeof readLabels
+const readErrors=ref<Partial<Record<ReportSource,{message:string;kept:boolean}>>>({})
+const visibleReadErrors=computed(()=>(Object.keys(readLabels) as ReportSource[]).flatMap(source=>{
+ const failure=readErrors.value[source]
+ return failure?[{source,...failure}]:[]
+}))
 const region=ref('all'),line=ref('all'),protocol=ref('all')
 const airportNodes=computed(()=>w.nodes.value.filter(n=>!isNotice(n)&&w.nodeAirportId(n)===airport.value))
 const nodes=computed(()=>filterAirportNodes(airportNodes.value,region.value,line.value,protocol.value))
@@ -24,6 +31,8 @@ const regions=computed(()=>[...new Set(airportNodes.value.map(n=>n.country_code)
 const protocols=computed(()=>[...new Set(airportNodes.value.map(n=>n.type))].sort())
 const report=computed(()=>airportReport(nodes.value,data.value))
 const exitSummary=computed(()=>airportExitSummary(nodes.value,data.value))
+const hasExitSummary=computed(()=>!!(exitSummary.value.purityCount||exitSummary.value.purityIssueNodes||exitSummary.value.cfCount))
+const hasReportSummary=computed(()=>!!report.value.total||hasExitSummary.value||(!filtered.value&&usage.value?.accounts.some(a=>a.airport_id===airport.value)))
 const rankSearch=ref(''),onlyProblems=ref(false)
 type RankField='name'|'responseRate'|'total'|'median'|'volatility'|'purity'|'lastFailure'
 const rankField=ref<RankField>()
@@ -60,35 +69,45 @@ const pulse=computed(()=>{
 function beatTitle(b:AirportBeat){const failed=b.nodes.filter(n=>!n.responded).map(n=>n.name),shown=failed.slice(0,8).join('、')+(failed.length>8?` 等 ${failed.length} 个`:'');return date(b.start)+' · '+b.responded+'/'+b.total+' 个节点有响应 · '+(failed.length?'失败：'+shown:'全部节点有响应')}
 function selectBeat(b:AirportBeat){selectedBeat.value=b;hideHoverTip()}
 const traffic=computed(()=>{const accounts=new Set(usage.value?.accounts.filter(a=>a.airport_id===airport.value).map(a=>a.account_key));const values=usage.value?.intervals.filter(i=>accounts.has(i.account_key)&&i.bytes!==null).map(i=>i.bytes!)||[];return values.length?values.reduce((a,b)=>a+b,0):null})
-const cost=computed(()=>price.value>0&&traffic.value!==null&&traffic.value>0?price.value/(traffic.value/1e9):null)
+const cost=computed(()=>price.value!==null&&price.value>0&&traffic.value!==null&&traffic.value>0?price.value/(traffic.value/1e9):null)
 watch(airport,()=>{emit('airport-change',airport.value);region.value='all';line.value='all';protocol.value='all';void refresh()})
-let generation=0
+let generation=0,readAirport=''
 async function refresh(){
  const token=++generation,selectedAirport=airport.value,requestedNodes=airportNodes.value.slice()
- busy.value=true;error.value='';selectedBeat.value=null;data.value={};usage.value=null
+ busy.value=true;readErrors.value={};selectedBeat.value=null
+ if(readAirport!==selectedAirport){readAirport=selectedAirport;data.value={};usage.value=null;price.value=null}
  const until=new Date().toISOString(),since=new Date(Date.parse(until)-30*86400000).toISOString(),today=shanghaiDay()
+ async function read<T>(source:ReportSource,kept:boolean,load:()=>Promise<T>,apply:(value:T)=>void){
+  try{
+   const value=await load()
+   if(token===generation)apply(value)
+  }catch(e){
+   if(token===generation)readErrors.value[source]={message:e instanceof Error?e.message:String(e),kept}
+  }
+ }
  try{
-  const current=await api.settings()
-  if(token!==generation)return
-  const [evidence,u]=await Promise.all([readQualityBatch(requestedNodes,since,until),readUsage({from:shiftDay(today,-29),until:today,period:'day'},0)])
-  if(token!==generation)return
-  settings.value=current;price.value=current.airport_monthly_prices?.[selectedAirport]||0;data.value=evidence;usage.value=u
- }catch(e){if(token===generation)error.value=e instanceof Error?e.message:String(e)}
+  await Promise.all([
+   read('history',Object.keys(data.value).length>0,()=>readQualityBatch(requestedNodes,since,until),evidence=>data.value=evidence),
+   read('usage',usage.value!==null,()=>readUsage({from:shiftDay(today,-29),until:today,period:'day'},0),report=>usage.value=report),
+   read('settings',price.value!==null,()=>api.settings(),current=>price.value=current.airport_monthly_prices?.[selectedAirport]??0),
+  ])
+ }
  finally{if(token===generation)busy.value=false}
 }
 async function savePrice(){
  const selectedAirport=airport.value,monthlyPrice=price.value,name=w.airports.value.find(a=>a.id===selectedAirport)?.name||'该机场'
  if(savingPrice.value||!selectedAirport)return
- if(!Number.isFinite(monthlyPrice)||monthlyPrice<0){w.fail(new Error('月费须为不小于 0 的数字'));return}
+ if(monthlyPrice===null||!Number.isFinite(monthlyPrice)||monthlyPrice<0){w.fail(new Error('月费须为不小于 0 的数字'));return}
  savingPrice.value=true
  try{
   const current=await api.settings(),next={...current,airport_monthly_prices:{...current.airport_monthly_prices,[selectedAirport]:monthlyPrice}}
   await api.saveSettings(next)
-  if(airport.value===selectedAirport)settings.value=next
+  if(airport.value===selectedAirport)delete readErrors.value.settings
   w.notify(name+'的月费已保存到本机设置')
  }catch(e){w.fail(e)}finally{savingPrice.value=false}
 }
 onMounted(()=>void refresh())
+onBeforeUnmount(()=>{generation++;hideHoverTip()})
 </script>
 <template>
  <section class="settings-section airport-health">
@@ -100,18 +119,20 @@ onMounted(()=>void refresh())
    <span class="muted small">{{nodes.length}} / {{airportNodes.length}} 个节点</span>
   </div>
   <p v-if="filtered" class="muted small">账户用量无法按节点筛选拆分；清除筛选后查看用量和成本。</p>
-  <p v-if="error" class="inline-error" role="alert">{{error}}</p><p v-if="report.incomplete" class="muted small">部分节点历史未读完整，以下仅统计已读取记录。</p>
+  <p v-for="failure in visibleReadErrors" :key="failure.source" class="inline-error" role="alert">{{readLabels[failure.source]}}读取失败 · {{failure.message}}<template v-if="failure.kept">（保留上次读到的值）</template></p>
+  <p v-if="!busy&&report.incomplete&&report.total" class="muted small">部分节点历史未读完整，以下仅统计已读取记录。</p>
   <p v-if="busy" class="muted" role="status">正在读取历史…</p>
-  <p v-else-if="!report.total" class="report-empty muted">{{filtered?'当前范围':'这个机场'}}近 30 天没有检测记录<span v-if="!filtered">已观测用量 {{traffic===null?'未知':bytes(traffic)}}</span></p>
   <template v-else>
+   <p v-if="!report.total&&!hasExitSummary" class="report-empty muted">{{readErrors.history||report.incomplete?'暂不能确认近 30 天是否有检测记录':filtered?'当前范围近 30 天没有检测记录':'这个机场近 30 天没有检测记录'}}</p>
+   <template v-if="hasReportSummary">
    <div class="health-analysis">
    <aside class="report-metrics" aria-label="体检摘要与成本">
-    <div><small>响应率</small><strong>{{report.rate===null?'—':report.rate.toFixed(0)+'%'}} <small>（{{report.responses}}/{{report.samples}} 次）</small></strong><small>{{report.total}} 轮中 {{report.failedRounds}} 轮有失败</small></div>
+    <div v-if="report.total"><small>响应率</small><strong>{{report.rate===null?'—':report.rate.toFixed(0)+'%'}} <small>（{{report.responses}}/{{report.samples}} 次）</small></strong><small>{{report.total}} 轮中 {{report.failedRounds}} 轮有失败</small></div>
     <div v-if="!filtered"><small>近 30 日已观测用量</small><strong>{{traffic===null?'未知':bytes(traffic)}}</strong><small>缺失时段未补零</small></div>
     <div v-if="!filtered"><small>每 GB 成本估算</small><strong>{{cost===null?'—':'¥'+cost.toFixed(2)}}</strong><small>月费 ÷ 已观测 GB，记录不足时会偏高</small><div class="report-price"><label>月费（元）<input v-model.number="price" type="number" min="0" step="0.01" aria-label="机场月费"></label><button class="button" :disabled="!airport||savingPrice" @click="savePrice">{{savingPrice?'保存中…':'保存月费'}}</button></div></div>
     <div v-if="exitSummary.purityCount||exitSummary.purityIssueNodes||exitSummary.cfCount"><small>出口多源信誉与 CF 盾（已保存）</small><strong v-if="exitSummary.purityAvg!==null" class="report-purity-strong"><span class="report-purity-badge" :class="exitSummary.purityTone">{{exitSummary.purityGrade}}</span><span>均分 {{exitSummary.purityAvg}}</span><small>{{exitSummary.purityClean}} 干净 / {{exitSummary.purityCount}} 已测</small></strong><strong v-else-if="exitSummary.cfCount">CF {{exitSummary.cfGood}}/{{exitSummary.cfCount}} 直通</strong><strong v-else class="report-purity-strong"><span class="report-purity-badge warn">查询异常</span><small>{{exitSummary.purityIssueNodes}} 个节点无有效评分</small></strong><span v-if="exitSummary.purityAvg!==null" class="report-purity-bar" aria-hidden="true"><i :class="exitSummary.purityTone" :style="{width:Math.max(8,exitSummary.purityAvg)+'%'}"/></span><small v-if="exitSummary.purityDivergent||exitSummary.purityFallback||exitSummary.purityIssueNodes" class="report-purity-warn">{{[exitSummary.purityDivergent?`分歧大 ${exitSummary.purityDivergent}`:'',exitSummary.purityFallback?`单源回退 ${exitSummary.purityFallback}`:'',exitSummary.purityIssueNodes?`查询异常 ${exitSummary.purityIssueNodes}`:''].filter(Boolean).join(' · ')}}</small><small v-if="exitSummary.cfCount">CF 盾：{{exitSummary.cfGood}} 直通 · {{exitSummary.cfWarn}} 部分 · {{exitSummary.cfBad}} 易弹</small><small v-else>尚未保存 Cloudflare 人机验证记录</small></div>
    </aside>
-   <div class="health-observations">
+   <div v-if="report.total" class="health-observations">
    <h3>平均响应延迟走势</h3><p class="muted small">按天汇总有响应样本，站点和检测条件可能不同。</p><TrendChart :points="report.trend" unit="ms" label="近30日平均响应延迟"/>
    <h3>节点心跳</h3><p class="muted small">同一轮里先后保存的节点测试算一轮（间隔不超过 10 分钟，至少 2 个节点）；每格一轮，颜色是这轮有响应的节点比例。</p>
    <template v-if="pulse.beats.length">
@@ -126,8 +147,9 @@ onMounted(()=>void refresh())
    <h3>失败类型</h3><p v-if="!report.failures.length" class="muted">已读取记录没有失败样本</p><div v-for="[kind,count] in report.failures" :key="kind" class="compact-row"><span>{{kind}}</span><strong>{{count}} 次</strong></div>
    </div>
    </div>
+   </template>
   </template>
-  <section v-if="!busy" class="report-rank">
+  <section v-if="!busy&&(!readErrors.history||Object.keys(data).length)" class="report-rank">
    <div class="rank-head">
     <h3>节点排行</h3>
     <div class="rank-controls">

@@ -5,6 +5,7 @@ import UiSelect from '../components/UiSelect.vue'
 import {api} from '../api'
 import {createWorkspace,workspaceKey} from '../workspace'
 import {readQualityBatch} from '../qualityBatch'
+import {readUsage,type UsageReport} from '../usageDaily'
 vi.mock('../qualityBatch',()=>({readQualityBatch:vi.fn()}))
 vi.mock('../usageDaily',async original=>({...await original<typeof import('../usageDaily')>(),readUsage:vi.fn(async()=>({accounts:[],intervals:[]}))}))
 import {airportExitSummary,airportReport} from '../airportReport'
@@ -15,6 +16,53 @@ it('summarizes observed node rounds and leaves missing history unknown',()=>{
  const evidence={tests:[{attempt_id:'good',samples:[{seq:1,target:'cloudflare',timestamp:at,success:true,latency_ms:10}]},{attempt_id:'bad',samples:[{seq:1,target:'cloudflare',timestamp:at,success:false,latency_ms:0,error:'timeout'}]}],monitor:[],reads:{latency:{complete:true},monitor:{complete:true}}} as unknown as QualityEvidence
  const report=airportReport([node],{[key(node)]:evidence});expect(report.rate).toBe(50);expect(report.total).toBe(2);expect(report.failures).toEqual([['超时',1]]);expect(report.trend[0].value).toBe(10)
  const missing=airportReport([node],{});expect(missing.rate).toBeNull();expect(missing.incomplete).toBe(true);expect(missing.trend).toEqual([])
+})
+
+it.each(['usage','history','settings'] as const)('keeps independent airport evidence readable when %s fails',async failed=>{
+ const node={profile_id:'p',node_identity_key:'i',config_revision_key:'r',node_key:'n',display_name:'节点',type:'ss'} as NodeOption
+ const at='2026-10-20T10:00:00Z'
+ const evidence={[key(node)]:{tests:[{...node,attempt_id:'t',requested_at:at,finished_at:at,total_samples:1,success_samples:1,samples:[{seq:1,target:'cloudflare',timestamp:at,success:true,latency_ms:10}]}],monitor:[],reads:{latency:{complete:true},monitor:{complete:true}}}} as unknown as Record<string,QualityEvidence>
+ if(failed==='history')vi.mocked(readQualityBatch).mockRejectedValueOnce(new Error('fixture error'))
+ else vi.mocked(readQualityBatch).mockResolvedValueOnce(evidence)
+ if(failed==='usage')vi.mocked(readUsage).mockRejectedValueOnce(new Error('fixture error'))
+ else vi.mocked(readUsage).mockResolvedValueOnce({accounts:[{airport_id:'a',account_key:'p'}],intervals:[{account_key:'p',bytes:2e9}]} as UsageReport)
+ const settings=vi.spyOn(api,'settings')
+ if(failed==='settings')settings.mockRejectedValueOnce(new Error('fixture error'))
+ else settings.mockResolvedValueOnce({airport_monthly_prices:{a:20}} as never)
+ const w=createWorkspace();w.airports.value=[{id:'a',name:'机场',subscriptions:[{id:'p',airport_id:'a'}]}] as never;w.nodes.value=[node]
+ const wrapper=mount(AirportReport,{global:{provide:{[workspaceKey as symbol]:w},stubs:{TrendChart:true}}})
+ try{
+  await flushPromises()
+  expect(wrapper.get('[role="alert"]').text()).toContain({history:'检测历史',usage:'用量',settings:'月费'}[failed])
+  expect(wrapper.text()).not.toContain('近 30 天没有检测记录')
+  if(failed!=='history')expect(wrapper.get('.report-metrics').text()).toContain('1/1 次')
+  if(failed==='history')expect(wrapper.text()).toContain('¥10.00')
+  if(failed==='settings')expect(wrapper.get('.report-metrics').text()).toContain('近 30 日已观测用量')
+  if(failed==='usage'){
+   vi.mocked(readQualityBatch).mockRejectedValueOnce(new Error('retry failed'))
+   settings.mockResolvedValueOnce({airport_monthly_prices:{a:20}} as never)
+   await wrapper.findAll('button').find(button=>button.text()==='刷新报告')!.trigger('click')
+   await flushPromises()
+   expect(wrapper.get('[role="alert"]').text()).toContain('保留上次读到的值')
+   expect(wrapper.get('.report-metrics').text()).toContain('1/1 次')
+  }
+ }finally{wrapper.unmount();w.dispose();settings.mockRestore()}
+})
+
+it('shows saved exit results even when the airport has no latency rounds',async()=>{
+ const node={profile_id:'p',node_identity_key:'i',config_revision_key:'r',node_key:'n',display_name:'节点',type:'ss'} as NodeOption
+ const at='2026-10-20T10:00:00Z'
+ const result={...node,attempt_id:'exit',service_id:'cloudflare_challenge',execution_state:'completed',persistence_state:'saved',rule:{service_id:'cloudflare_challenge'},result:{outcome:'profiled',finished_at:at}}
+ vi.mocked(readQualityBatch).mockResolvedValueOnce({[key(node)]:{tests:[],monitor:[],services:[result],reads:{latency:{complete:true},monitor:{complete:true},service:{complete:true}}}} as unknown as Record<string,QualityEvidence>)
+ const settings=vi.spyOn(api,'settings').mockResolvedValueOnce({} as never)
+ const w=createWorkspace();w.airports.value=[{id:'a',name:'机场',subscriptions:[{id:'p',airport_id:'a'}]}] as never;w.nodes.value=[node]
+ const wrapper=mount(AirportReport,{global:{provide:{[workspaceKey as symbol]:w},stubs:{TrendChart:true}}})
+ try{
+  await flushPromises()
+  expect(wrapper.get('.report-metrics').text()).toContain('CF 1/1 直通')
+  expect(wrapper.find('.health-observations').exists()).toBe(false)
+  expect(wrapper.text()).not.toContain('近 30 天没有检测记录')
+ }finally{wrapper.unmount();w.dispose();settings.mockRestore()}
 })
 
 it('filters the report and ranking together, sorts rows and opens the inspector',async()=>{

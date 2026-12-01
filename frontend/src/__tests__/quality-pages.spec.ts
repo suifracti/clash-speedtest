@@ -21,11 +21,21 @@ beforeEach(()=>{
  vi.mocked(readQualityBatch).mockClear()
 })
 it('reads only the selected airport and reads again when it changes',async()=>{
- vi.mocked(readQualityBatch).mockClear();const wrapper=mount(AirportReport,{global});await flushPromises()
+ vi.mocked(readQualityBatch).mockResolvedValueOnce({[key(nodes[0])]:{tests:[],monitor:[],downloads:[],services:[],reads:{latency:{complete:true},monitor:{complete:true},download:{complete:true},service:{complete:true}},complete:true,since:'',until:''}})
+ const wrapper=mount(AirportReport,{global});await flushPromises()
  expect(readQualityBatch).toHaveBeenLastCalledWith([nodes[0]],expect.any(String),expect.any(String))
  expect(wrapper.text()).toContain('这个机场近 30 天没有检测记录');expect(wrapper.text()).not.toContain('0 / 0');expect(wrapper.find('.report-metrics').exists()).toBe(false)
  await wrapper.get('select').setValue('b');await flushPromises()
  expect(readQualityBatch).toHaveBeenCalledTimes(2);expect(readQualityBatch).toHaveBeenLastCalledWith([nodes[1]],expect.any(String),expect.any(String));wrapper.unmount()
+})
+it('does not treat an incomplete recommendation snapshot as fresh on return',async()=>{
+ vi.mocked(readQualityBatch).mockResolvedValueOnce({[key(nodes[0])]:{tests:[],monitor:[],downloads:[],services:[],reads:{latency:{complete:false},monitor:{complete:true},download:{complete:true},service:{complete:true}},complete:false,since:'',until:''}})
+ const first=mount(RecommendationView,{global});await flushPromises()
+ expect(first.text()).toContain('部分历史读取不完整')
+ first.unmount()
+ const reopened=mount(RecommendationView,{global});await flushPromises()
+ expect(readQualityBatch).toHaveBeenCalledTimes(2)
+ reopened.unmount()
 })
 it('reads seven days for recommendations and labels that window',async()=>{
  vi.mocked(readQualityBatch).mockClear();const wrapper=mount(RecommendationView,{global});await flushPromises()
