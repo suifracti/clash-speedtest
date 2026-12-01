@@ -339,6 +339,55 @@ describe('node selection through DOM controls',()=>{
     expect(wrapper.find('.hd-http').exists()).toBe(false)
     expect(wrapper.findAll('.health-cell.has-record')).toHaveLength(0)
   })
+  it.each(['selected','hidden','retired'] as const)('opens the requested %s service history instead of retaining the previous service',async scope=>{
+    const {w,wrapper}=attach([a],['airport-a'])
+    const netflix=w.catalog.value[0]!,youtube={...netflix,service_id:'youtube_premium',name:'YouTube Premium'}
+    if(scope!=='retired')w.catalog.value.push(youtube)
+    const attempts=[netflix,youtube].map((rule,i):Attempt=>{
+      const at=new Date(Date.now()-1000*(i+1)).toISOString()
+      return {...a,service_id:rule.service_id,attempt_id:'saved-service-'+i,request_id:'fixture-'+i,requested_at:at,finished_at:at,execution_state:'completed',persistence_state:'saved',rule:{service_id:rule.service_id,name:rule.name,target_url:'https://service.fixture.invalid'},result:{outcome:'transport_error',bytes_read:0,finished_at:at,details:{sample_planned:'2',sample_total:'1',sample_records:JSON.stringify([{index:1,outcome:'transport_error',status:'failed',reason:rule.name+' 已记录的失败原因'}])}}}
+    })
+    vi.mocked(api.attemptHistory).mockResolvedValue({attempts,complete:true,has_more:false})
+    onTestFinished(()=>{vi.mocked(api.attemptHistory).mockResolvedValue({attempts:[],complete:true,has_more:false})})
+    w.serviceIds.value=scope==='selected'?[netflix.service_id,youtube.service_id]:[netflix.service_id];w.displayServiceIds.value=w.serviceIds.value.slice();w.project.value='service'
+    await flushPromises()
+    w.services.value[key(a)]=attempts
+    await wrapper.get('.hd-node-open').trigger('click');await flushPromises()
+    const historyButton=(name:string)=>wrapper.get(`button[title="查看 ${name} 历次检测记录"]`)
+    await historyButton(netflix.name).trigger('click');await flushPromises()
+    const compare=()=>wrapper.get('select[aria-label="走势对比服务"]')
+    await compare().setValue(netflix.service_id)
+    await wrapper.get('.inline-service-row .health-cell.has-record').trigger('click')
+    expect(wrapper.get('.measurement-results').text()).toContain('Netflix 已记录的失败原因')
+    await historyButton(youtube.name).trigger('click');await flushPromises()
+    expect(wrapper.get('.hd-ins-detail header strong').text()).toBe('YouTube Premium · 历史')
+    expect((compare().element as HTMLSelectElement).value).toBe(youtube.service_id)
+    expect(wrapper.findAll('.overview-series').map(series=>series.attributes('aria-label'))).toEqual([expect.stringContaining(youtube.name)])
+    expect(wrapper.find('.measurement-results').exists()).toBe(false)
+    const row=wrapper.findAll('.inline-service-row').find(row=>row.text().includes(youtube.name))!
+    await row.get('.health-cell.has-record').trigger('click')
+    expect(wrapper.get('.measurement-results').text()).toContain('YouTube Premium 已记录的失败原因')
+    await compare().setValue(netflix.service_id)
+    await historyButton(youtube.name).trigger('click');await flushPromises()
+    expect((compare().element as HTMLSelectElement).value).toBe(youtube.service_id)
+    expect(w.serviceIds.value).toEqual(scope==='selected'?[netflix.service_id,youtube.service_id]:[netflix.service_id])
+  })
+  it('does not substitute HTTP monitor history for an explicitly requested saved unlock service',async()=>{
+    const at=new Date().toISOString(),id='youtube_premium'
+    const sample:MonitorSample={...a,sample_id:'http-monitor-fixture',display_name_snapshot:a.display_name,timestamp:at,probe_type:'service_google',target:'https://www.google.com/generate_204',success:true,latency:80000000,ttfb:0,sampling_tier:'regular'}
+    vi.mocked(api.monitorSamples).mockImplementation(async q=>({items:q.probe_type===sample.probe_type?[sample]:[],has_more:false,next_cursor:''}))
+    onTestFinished(()=>{vi.mocked(api.monitorSamples).mockResolvedValue({items:[],has_more:false,next_cursor:''})})
+    const {w,wrapper}=attach([a],['airport-a'])
+    const rule={...w.catalog.value[0]!,service_id:id,name:'YouTube Premium'}
+    w.catalog.value.push(rule);w.displayServiceIds.value=['netflix_unlock'];w.project.value='service'
+    await flushPromises()
+    w.services.value[key(a)]=[{...a,service_id:id,attempt_id:'manual-service',request_id:'fixture',requested_at:at,finished_at:at,execution_state:'completed',persistence_state:'saved',rule:{service_id:id,name:rule.name,target_url:'https://service.fixture.invalid'},result:{outcome:'unlocked',bytes_read:0,finished_at:at}}]
+    await wrapper.get('.hd-node-open').trigger('click');await flushPromises()
+    expect(wrapper.get('.hd-http').text()).toContain('HTTP 可达')
+    await wrapper.get(`button[title="查看 ${rule.name} 历次检测记录"]`).trigger('click');await flushPromises()
+    expect(wrapper.get('.inline-history-caption').text()).toContain('已保存的检测历史')
+    expect((wrapper.get('select[aria-label="走势对比服务"]').element as HTMLSelectElement).value).toBe(id)
+  })
   it('uses the airport picker, subscription filter and node checkboxes as one scope for every project and monitor entry',async()=>{
     const {w,wrapper}=attach();await flushPromises()
     await wrapper.get('.hd-title .hd-link').trigger('click')

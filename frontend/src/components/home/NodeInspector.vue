@@ -164,8 +164,16 @@ const latencySeries=computed(()=>sites.value.map(s=>({...s,points:m.sitePoints(p
 const mine=computed(()=>!!m.hoverNode.value&&key(m.hoverNode.value)===key(props.node))
 const showRound=computed(()=>mine.value&&m.inlineTab.value==='round'&&!!m.activeRound.value)
 const showHistory=computed(()=>mine.value&&m.inlineTab.value==='history')
-const detailTitle=computed(()=>m.hoverMode.value==='latency'?(targets.find(t=>t.id===m.hoverTarget.value)?.name||'延迟')+' · 历史':m.hoverMode.value==='download'?'下载 · 历史':(w.catalog.value.find(s=>s.service_id===m.hoverService.value)?.name||'服务')+' · 历史')
+const historyRequest=ref(0)
+const historyService=computed(()=>{
+ const id=m.hoverMode.value==='service'?m.hoverService.value:''
+ if(!id)return undefined
+ const name=w.catalog.value.find(s=>s.service_id===id)?.name||monitorHTTPServices.find(s=>s.id===id)?.name||attempts.value.find(a=>(a.service_id||a.rule.service_id)===id)?.rule.name||id
+ return {service_id:id,name,request:historyRequest.value}
+})
+const detailTitle=computed(()=>m.hoverMode.value==='latency'?(targets.find(t=>t.id===m.hoverTarget.value)?.name||'延迟')+' · 历史':m.hoverMode.value==='download'?'下载 · 历史':(historyService.value?.name||'服务')+' · 历史')
 function openHistory(project:Exclude<Project,'combined'>,target='all',serviceId=''){
+ historyRequest.value++
  m.closeHover();m.hoverNode.value=props.node;m.hoverMode.value=project;m.hoverTarget.value=target;m.hoverService.value=serviceId;m.activeRound.value=null;m.keepOpen.value=true;m.inlineTab.value='history'
 }
 function inspect(p:Project,point:TrendPoint,target?:string,serviceId?:string){m.inspectRound(props.node,p,point,target,serviceId)}
@@ -262,7 +270,7 @@ function run(){if(props.readOnly)return;m.closeHover();props.exitOnly?w.openRepu
         <MeasurementResults v-else :point="m.activeRound.value" :project="m.hoverMode.value"/>
         <TrendChart :points="m.hoverPoints.value" :unit="m.hoverMode.value==='download'?'MiB/s':m.hoverMode.value==='service'?'通过':'ms'" label="节点近期走势"/>
       </template>
-      <InlineHistory v-else :node="node" :nodes="m.visibleNodes.value" :project="m.hoverMode.value" :source="m.inlineHistorySource.value" :monitor-service-id="m.hoverService.value" :anchor-points="m.hoverPoints.value" :target-ids="w.displayTargets.value" :service-ids="m.displayServices.value.map(s=>s.service_id)"/>
+      <InlineHistory v-else :node="node" :nodes="m.visibleNodes.value" :project="m.hoverMode.value" :source="m.inlineHistorySource.value" :monitor-service-id="m.inlineHistorySource.value==='monitor'?m.hoverService.value:undefined" :anchor-service="m.inlineHistorySource.value==='manual'?historyService:undefined" :anchor-points="m.hoverPoints.value" :target-ids="w.displayTargets.value" :service-ids="m.displayServices.value.map(s=>s.service_id)"/>
     </div>
     <nav v-if="others.length" class="hd-ins-others" aria-label="其他项目摘要"><span>其他项目</span><button v-for="o in others" :key="o.id" type="button" :title="'切到'+o.name+'：'+o.v.detail" @click="emit('select-project',o.id)"><small>{{o.name}}</small><strong :class="o.v.tone">{{o.v.label}}</strong></button></nav>
     <p class="hd-legend"><span class="good">{{toneLabel('good')}}</span><span class="warn">{{toneLabel('warn')}}</span><span class="bad">{{toneLabel('bad')}}</span><span class="empty">{{toneLabel('empty')}}</span></p>

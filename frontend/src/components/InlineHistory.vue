@@ -10,11 +10,17 @@ import {monitorLatencyRoundPoints,monitorRoundPoints,monitorHTTPPoints,monitorHT
 import MultiNodeChart from './MultiNodeChart.vue'
 import HealthBars from './HealthBars.vue'
 import MeasurementResults from './MeasurementResults.vue'
-const props=defineProps<{node:NodeOption;nodes:NodeOption[];project:Exclude<Project,'combined'>;source?:'manual'|'monitor';monitorServiceId?:string;anchorPoints?:TrendPoint[];targetIds?:string[];serviceIds?:string[]}>(),w=useWorkspace()
+const props=defineProps<{node:NodeOption;nodes:NodeOption[];project:Exclude<Project,'combined'>;source?:'manual'|'monitor';monitorServiceId?:string;anchorService?:{service_id:string;name:string;request:number};anchorPoints?:TrendPoint[];targetIds?:string[];serviceIds?:string[]}>(),w=useWorkspace()
 const scope=ref<'node'|'selected'|'filtered'>('node'),service=ref(''),serviceSearch=ref(''),inspected=ref<TrendPoint|null>(null),loading=ref(false),error=ref(''),monitorHistory=ref<Record<string,TrendPoint[]>>({})
 const comparisonNodes=computed(()=>scope.value==='node'?[props.node]:[...new Map([props.node,...(scope.value==='selected'?w.selectedNodes.value:props.nodes)].map(n=>[key(n),n])).values()])
-const displayServiceIds=computed(()=>props.serviceIds??(w.displayServiceIds.value.length?w.displayServiceIds.value:w.serviceIds.value))
-const displayServices=computed(()=>[...new Set(displayServiceIds.value)].flatMap(id=>{const rule=w.catalog.value.find(s=>s.service_id===id);return rule?[rule]:[]}))
+const displayServiceIds=computed(()=>{
+ const ids=props.serviceIds??(w.displayServiceIds.value.length?w.displayServiceIds.value:w.serviceIds.value),anchor=props.anchorService?.service_id
+ return anchor&&!ids.includes(anchor)?[...ids,anchor]:ids
+})
+const displayServices=computed(()=>[...new Set(displayServiceIds.value)].flatMap(id=>{
+ const rule=w.catalog.value.find(s=>s.service_id===id)||(props.anchorService?.service_id===id?props.anchorService:undefined)
+ return rule?[rule]:[]
+}))
 const chosenServices=computed(()=>service.value?displayServices.value.filter(s=>s.service_id===service.value):displayServices.value)
 const chosenService=computed(()=>service.value||displayServices.value[0]?.service_id||'')
 const services=computed(()=>displayServices.value.filter(s=>s.name.toLowerCase().includes(serviceSearch.value.trim().toLowerCase())))
@@ -63,6 +69,7 @@ function serviceStatus(id:string){const attempt=recentService(w,props.node,id);r
 function inspectService(_id:string,point:TrendPoint){inspected.value=point}
 watch(()=>comparisonNodes.value.map(key).sort().join('|')+'|'+props.project+'|'+w.hours.value+'|'+props.source+'|'+props.monitorServiceId+'|'+props.targetIds?.join(','),()=>{inspected.value=null;void load()},{immediate:true})
 watch(()=>props.project+'|'+w.hours.value+'|'+props.source+'|'+props.monitorServiceId+'|'+props.targetIds?.join(','),()=>{monitorHistory.value={}},{flush:'sync'})
+watch([()=>key(props.node),()=>props.anchorService?.service_id||'',()=>props.anchorService?.request],([,id])=>{service.value=id;serviceSearch.value='';inspected.value=null},{immediate:true})
 watch(()=>displayServiceIds.value,ids=>{if(service.value&&!ids.includes(service.value))service.value='';inspected.value=null},{deep:true,immediate:true})
 watch(()=>key(props.node),()=>{scope.value='node';monitorHistory.value={};inspected.value=null})
 watch(()=>displayTargets.value.map(target=>target.id).join('|'),()=>{inspected.value=null})

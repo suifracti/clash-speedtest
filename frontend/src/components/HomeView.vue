@@ -307,7 +307,14 @@ watch(weeklyDemand,scheduleWeeklyReads,{immediate:true,flush:'post'})
 watch(()=>w.busy.value,(busy,previous)=>{if(previous&&!busy){monitorFetchedAt.clear();refreshWeekly()}})
 
 const hoverTarget=ref(w.displayTarget.value),hoverService=ref(''),servicePage=ref(1),servicesPerPage=computed(()=>w.project.value==='service'?12:3)
-const inlineHistorySource=computed(()=>activeRound.value?.source||(hoverNode.value&&(hoverMode.value==='latency'&&presentation.monitor(hoverNode.value,hoverTarget.value).length&&!presentation.points(hoverNode.value,'latency',hoverTarget.value).some(p=>p.tone!=='empty')||hoverMode.value==='service'&&httpPoints(hoverNode.value).length&&!presentation.services(hoverNode.value,visibleServiceIds.value).length)?'monitor':'manual'))
+const inlineHistorySource=computed(()=>{
+ if(activeRound.value?.source)return activeRound.value.source
+ if(hoverMode.value==='service'&&hoverService.value)return monitorHTTPServices.some(s=>s.id===hoverService.value)?'monitor':'manual'
+ const node=hoverNode.value
+ if(!node)return 'manual'
+ const monitored=hoverMode.value==='latency'&&presentation.monitor(node,hoverTarget.value).length&&!presentation.points(node,'latency',hoverTarget.value).some(p=>p.tone!=='empty')||hoverMode.value==='service'&&httpPoints(node).length&&!presentation.services(node,visibleServiceIds.value).length
+ return monitored?'monitor':'manual'
+})
 const hoverPoints=computed(()=>hoverNode.value?inlineHistorySource.value==='monitor'?(hoverMode.value==='service'?httpPoints(hoverNode.value,hoverService.value):monitorPoints(hoverNode.value)):hoverMode.value==='service'&&!hoverService.value?presentation.services(hoverNode.value):presentation.points(hoverNode.value,hoverMode.value,hoverTarget.value,hoverService.value):[])
 const runNodes=computed(()=>w.selectedNodes.value.length?w.selectedNodes.value:visibleNodes.value)
 const airportNodes=computed(()=>w.proxyNodes.value.filter(n=>w.airportFilter.value==='all'||w.nodeAirportId(n)===w.airportFilter.value))
