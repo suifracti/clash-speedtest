@@ -71,7 +71,38 @@ export function latencyHistorySplit(series:LatencySeries[]){
 }
 export interface LatencyHistorySplit {all:LatencyHistoryStats;current:LatencyHistoryStats;old:LatencyHistoryStats;allOld:boolean}
 async function readScope(node:NodeOption,since:string,until:string){
- const [tests,monitor]=await Promise.all([(async()=>{const all:LatencyTest[]=[];let before={};for(;;){const page=await api.latencyHistory(node,{since,until,limit:100,...before});all.push(...(page.tests||[]));if(!page.has_more)break;const last=page.tests!.at(-1)!;before={before_finished_at:last.finished_at,before_attempt_id:last.attempt_id}}return all})(),(async()=>{const all:MonitorSample[]=[];let cursor:string|undefined;for(;;){const page=await api.monitorSamples({...scope(node),since,until,probe_type:'rtt',limit:100,order_desc:true,cursor});all.push(...(page.items||[]));if(!page.has_more)break;cursor=page.next_cursor}return all})()])
+ async function readTests(){
+  const all:LatencyTest[]=[],seen=new Set<string>()
+  let before={}
+  for(;;){
+   const page=await api.latencyHistory(node,{since,until,limit:100,...before})
+   const records=page.tests||[]
+   all.push(...records)
+   if(!page.has_more){
+    if(page.complete===false)throw new Error('延迟历史未读完整')
+    return all
+   }
+   const last=records.at(-1)
+   if(!last?.finished_at||!last.attempt_id)throw new Error('延迟历史分页游标缺失，未读完整')
+   const cursor=JSON.stringify([last.finished_at,last.attempt_id])
+   if(seen.has(cursor))throw new Error('延迟历史分页游标未推进，未读完整')
+   seen.add(cursor)
+   before={before_finished_at:last.finished_at,before_attempt_id:last.attempt_id}
+  }
+ }
+ async function readMonitor(){
+  const all:MonitorSample[]=[],seen=new Set<string>()
+  let cursor:string|undefined
+  for(;;){
+   const page=await api.monitorSamples({...scope(node),since,until,probe_type:'rtt',limit:100,order_desc:true,cursor})
+   all.push(...(page.items||[]))
+   if(!page.has_more)return all
+   if(!page.next_cursor||seen.has(page.next_cursor))throw new Error('监测历史分页游标缺失或未推进，未读完整')
+   cursor=page.next_cursor
+   seen.add(cursor)
+  }
+ }
+ const [tests,monitor]=await Promise.all([readTests(),readMonitor()])
  return {tests,monitor}
 }
 // Read every saved revision of the same subscription node, including identities the

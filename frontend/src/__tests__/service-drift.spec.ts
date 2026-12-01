@@ -119,6 +119,24 @@ it('selects actual sample evidence and history separately, and clears the select
  }finally{wrapper.unmount();w.dispose()}
 })
 
+it('keeps saved service rounds available when the current region rules skip new tests',async()=>{
+ const w=createWorkspace()
+ w.catalog.value=catalog
+ w.settings.value={preferred_browser:'',monitor_retention_policy:'default',monitor_retention_custom_days:30,skip_by_applicable_regions:true,unlock_service_regions:{antigravity:['!JP']}}
+ const latest=makeAttempt('latest','flapping',details),old=makeAttempt('old','matched',{sample_planned:'1',google_region:'US'})
+ const home={qualityData:ref({}),shownService:()=>latest,servicePoints:()=>[point(old),point(latest)],showService:vi.fn(),showServiceEvidence:vi.fn()}
+ const wrapper=mount(UnlockInspector,{props:{node},global:{provide:{[workspaceKey as symbol]:w,[homeModelKey as symbol]:home}}})
+ try{
+  expect(w.allowedUnlockServices(node,['antigravity'])).toEqual([])
+  expect(wrapper.text()).toContain('已排除此地区，不检测')
+  expect(wrapper.get('.sample-strip-detail').text()).toContain('Google 判定 CN')
+  await wrapper.findAll('.recorded-mark')[0]!.trigger('click')
+  expect(wrapper.text()).toContain('Google 判定 US')
+  expect(wrapper.text()).toContain('已排除此地区，不检测')
+  expect(home.showService).not.toHaveBeenCalled()
+ }finally{wrapper.unmount();w.dispose()}
+})
+
 it('keeps legacy history summaries without inventing sample rows, and can inspect a new round',async()=>{
  const history=makeAttempt('old','flapping',{sample_planned:'8',sample_total:'8',sample_success:'1',sample_failure:'7',blocked_regions:'CN',drift_summary:'合成旧摘要',sample_semantics_version:'2'})
  const wrapper=mount(MeasurementResults,{props:{point:point(history),project:'service'}})

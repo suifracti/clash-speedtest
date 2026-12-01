@@ -39,3 +39,30 @@ it('keeps different identities separate even when a legacy revision key is share
  expect(result.series[0].points.filter(p=>p.oldConfig)).toHaveLength(1)
  expect(result.changes).toHaveLength(1)
 })
+it('stops on a repeated workbench cursor rather than treating duplicate pages as complete',async()=>{
+ mocks.scopes.mockResolvedValue([])
+ const last={attempt_id:'same',finished_at:'2026-11-30T18:00:00Z',samples:[]}
+ mocks.latency.mockResolvedValueOnce({tests:[last],has_more:true}).mockResolvedValueOnce({tests:[last],has_more:true})
+ await expect(readLatencyHistoryWithConfig(node('current'),168)).rejects.toThrow('延迟历史分页游标')
+ expect(mocks.latency).toHaveBeenCalledTimes(2)
+})
+it('does not retry from the beginning when monitor history omits its next cursor',async()=>{
+ mocks.scopes.mockResolvedValue([])
+ mocks.monitor.mockResolvedValueOnce({items:[],has_more:true,next_cursor:''})
+ await expect(readLatencyHistoryWithConfig(node('current'),168)).rejects.toThrow('监测历史分页游标')
+ expect(mocks.monitor).toHaveBeenCalledTimes(1)
+})
+it('does not claim a terminal page is complete when the API explicitly reports incompleteness',async()=>{
+ mocks.scopes.mockResolvedValue([])
+ mocks.latency.mockResolvedValueOnce({tests:[],has_more:false,complete:false})
+ await expect(readLatencyHistoryWithConfig(node('current'),168)).rejects.toThrow('延迟历史未读完整')
+})
+it('allows distinct attempts at the same observation time on successive pages',async()=>{
+ mocks.scopes.mockResolvedValue([])
+ const finished_at='2026-11-30T18:00:00Z'
+ const record=(attempt_id:string)=>({...node('current'),attempt_id,finished_at,samples:[]})
+ mocks.latency.mockResolvedValueOnce({tests:[record('b')],has_more:true,complete:false}).mockResolvedValueOnce({tests:[record('a')],has_more:false,complete:true})
+ const result=await readLatencyHistoryWithConfig(node('current'),168)
+ expect(result.series[0].points.map(p=>p.id)).toEqual(['b','a'])
+ expect(mocks.latency).toHaveBeenLastCalledWith(node('current'),expect.objectContaining({before_finished_at:finished_at,before_attempt_id:'b'}))
+})
