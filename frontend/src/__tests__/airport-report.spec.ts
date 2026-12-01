@@ -65,6 +65,21 @@ it('shows saved exit results even when the airport has no latency rounds',async(
  }finally{wrapper.unmount();w.dispose();settings.mockRestore()}
 })
 
+it('shows an unread node history as unknown rather than ranking it as zero observed rounds',async()=>{
+ const node={profile_id:'p',node_identity_key:'i',config_revision_key:'r',node_key:'n',display_name:'节点',type:'ss'} as NodeOption
+ vi.mocked(readQualityBatch).mockResolvedValueOnce({[key(node)]:{tests:[],monitor:[],reads:{latency:{complete:false},monitor:{complete:false}}}} as unknown as Record<string,QualityEvidence>)
+ const settings=vi.spyOn(api,'settings').mockResolvedValueOnce({} as never)
+ const w=createWorkspace();w.airports.value=[{id:'a',name:'机场',subscriptions:[{id:'p',airport_id:'a'}]}] as never;w.nodes.value=[node]
+ const wrapper=mount(AirportReport,{global:{provide:{[workspaceKey as symbol]:w},stubs:{TrendChart:true}}})
+ try{
+  await flushPromises()
+  const cells=wrapper.get('.rank-table-wrap tbody tr').findAll('td')
+  expect(cells[1]!.text()).toContain('历史未读完整')
+  expect(cells[2]!.text()).toBe('—')
+  expect(wrapper.text()).toContain('暂不能确认近 30 天是否有检测记录')
+ }finally{wrapper.unmount();w.dispose();settings.mockRestore()}
+})
+
 it('filters the report and ranking together, sorts rows and opens the inspector',async()=>{
  const make=(id:string,country:string,name:string)=>({profile_id:'p',node_identity_key:id,config_revision_key:'r',node_key:id,country_code:country,display_name:name,type:'Hysteria2'} as NodeOption)
  const nodes=[make('fast','JP','日本专线01'),make('slow','JP','日本专线02'),make('other','SG','新加坡高速01')],at='2026-10-20T10:00:00Z'
