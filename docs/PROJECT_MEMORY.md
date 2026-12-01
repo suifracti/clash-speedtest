@@ -84,7 +84,7 @@ HTTP 可达不等于业务通过。计数缺失保留 null/partial，检测执�
 
 ## L-009 Windows 平台适配、本地构建、Node 26 测试与未初始化数据页连接状态
 
-Windows 构建 Wails 需 -tags production，先构建前端并补齐 legacy embed；跨桌面 WebView2 句柄失败可用本地 --web 作隔离开发验证，不等于原生验收。Node 26 测试用每进程 localStorage 文件，Windows 串行 worker，避免 SQLite 锁。初始无数据根时，独立显示后端已连和待初始化。Windows 物理出口用 IP_UNICAST_IF / IPV6_UNICAST_IF 与可验证的 DNS，相关源码见归档。
+Windows 构建 Wails 需 -tags production，先构建前端并补齐 legacy embed；跨桌面 WebView2 句柄失败可用本地 --web 作隔离开发验证，不等于原生验收。Node 26 测试用每进程 localStorage 文件，Windows 串行 worker，避免 SQLite 锁。Vite 只在当前 Node 支持 `--localstorage-file` 时注入该参数；旧 Node 会在 Vitest 启动 worker 时直接退出，父进程可能只报 EPIPE。初始无数据根时，独立显示后端已连和待初始化。Windows 物理出口用 IP_UNICAST_IF / IPV6_UNICAST_IF 与可验证的 DNS，相关源码见归档。
 
 ## L-010 SQLite 连接池 Pragma、Windows 文件 URI、v11 升级门禁与事务清理
 
@@ -122,7 +122,7 @@ Windows Verge 读标准两份 YAML 并使用现行 Mihomo 命名管道。同节�
 
 历次记录和一轮内第 N 次是两个序列。多次服务结果在 `result_json.details.sample_records` 保存实际发起的样本，计划/完成次数分开；提前限流或取消不造缺项，旧汇总不反推逐次证据。Google 地区只认 `fetchUserInfo`，CF 国家/机房/IP 是独立观察；缺返回不写成地区拒绝，重复同样的有效观测才有资格说未见漂移。业务摇摆、地区/IP 漂移和代理建连次数各自显示。无需 SQLite 迁移，不由快捷选项自动启动检测。
 
-工作台的解锁气泡由触发器与单个 Teleport 卡共同维护，单纯增加关闭延迟不能解决面板不接收鼠标。保留异常原因及逐次超时，不用采样总数覆盖原因。验收从胶囊移到卡片并读取第 N 次，含键盘焦点与 Esc，非解锁气泡不改。数据与交互的例子见 [多样本检测证据](service-drift-evidence.md)。
+工作台的解锁气泡由触发器与单个 Teleport 卡共同维护。单加延时不能解决面板不接收鼠标；筛选移除触发器时可能没有 `mouseleave`，渲染后清理失去锚点的卡片。验收从胶囊移到卡片并读取第 N 次，含键盘焦点、Esc 和筛掉当前行。保留逐次异常，已发起但在响应头前超时的普通探针仍占原样本位置，既不填 HTTP 状态，也不算业务判据未通过。[多样本检测证据](service-drift-evidence.md)。
 
 ## 历史覆盖与细节
 

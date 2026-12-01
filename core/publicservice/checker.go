@@ -1143,7 +1143,9 @@ func (c Checker) checkOnce(ctx context.Context, client *http.Client, node monito
 		if errors.As(err, &pathErr) {
 			return finish(Result{Outcome: "not_executed", FailurePhase: "physical_binding", ErrorMessage: "物理出口约束未核实；未取得服务结论"}, startedAt)
 		}
-		result := Result{}
+		// A failure before headers still belongs to this probe. The overall
+		// transport count is attached later, after the sample rows are built.
+		result := Result{RequestCount: 1}
 		classifyRequestError(&result, ctx, err)
 		return finish(result, startedAt)
 	}

@@ -128,6 +128,48 @@ func TestExitSampleRecordsAndEarlyStop(t *testing.T) {
 	}
 }
 
+func TestGenericProbeRecordsTimeoutBeforeResponseHeaders(t *testing.T) {
+	rule, _ := RuleFor("cloudflare_204")
+	for _, tc := range []struct {
+		name           string
+		timeoutSamples int
+	}{
+		{"mixed timeouts and responses", 1},
+		{"all timed out", 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			checker := Checker{DriftSamples: 4, ClientFactory: fixtureClient(func(req *http.Request) (*http.Response, error) {
+				calls++
+				if calls <= tc.timeoutSamples {
+					return nil, context.DeadlineExceeded
+				}
+				return fixtureResponse(req, http.StatusNoContent, "text/plain", ""), nil
+			})}
+			r := checker.Check(context.Background(), monitor.MonitoredNode{}, rule, time.Second)
+			records := decodeSampleRecords(t, r)
+			if calls != 4 || len(records) != 4 || r.RequestCount != 4 || r.Details["drift_samples_completed"] != "4" {
+				t.Fatalf("transport attempts were lost: calls=%d records=%+v result=%+v", calls, records, r)
+			}
+			if r.Outcome != "unknown" || r.Details["sample_failure"] != "0" || r.Details["sample_unknown"] != fmt.Sprint(tc.timeoutSamples) {
+				t.Fatalf("timeouts must not count as confirmed rejections: %+v", r)
+			}
+			for i, sample := range records {
+				if sample.Index != i+1 {
+					t.Fatalf("sample index drifted: %+v", records)
+				}
+				if i < tc.timeoutSamples {
+					if sample.Outcome != "timed_out" || sample.Status != "failed" || sample.HTTPStatus != 0 || sample.Reason == "" {
+						t.Fatalf("wrong timeout evidence: %+v", sample)
+					}
+				} else if sample.Status != "passed" || sample.HTTPStatus != http.StatusNoContent {
+					t.Fatalf("wrong successful sample evidence: %+v", sample)
+				}
+			}
+		})
+	}
+}
+
 func TestSampleRecordRedactsReasonAndSeparatesTransportFromRejection(t *testing.T) {
 	rule, _ := RuleFor("antigravity")
 	r := makeSampleRecord(rule, Result{Outcome: "transport_error",

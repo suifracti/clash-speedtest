@@ -31,4 +31,6 @@
 
 12-01 同步前验收：从待提交索引独立检出，排除本地原有的延迟报告、队列分站提示和表头外观差异。前端全量 91 文件 / 693 项、`vue-tsc -b && vite build` 通过；`core/publicservice`、`core/history`、`application`、`adapter/web` 的 `go vet` 与 `go test -count=1` 均通过。只验证待同步源码，未替换本地运行包。
 
+12-02 补测：筛选移除触发节点后不会残留解锁气泡，普通探针在响应头前超时仍保存原编号、超时原因和空 HTTP 状态。两条 DOM 路径和两组 Go 夹具先失败再通过。Linux Actions 的旧 [EPIPE](https://github.com/suifracti/clash-speedtest/actions/runs/46665761269/job/142707124404) 用 Node 20.20.2 复现为 worker 拒绝 `--localstorage-file`；能力校验后 Node 20 两 worker 全量 693 项，最终 Node 20 类型检查和生产构建、Node 26 受影响 48 项通过。本轮无需启动新业务检测。
+
 本机 `go vet ./...` 会扫描 Git 忽略的现场输出目录。若其中两份不同包名的辅助 `.go` 复刻文件并存，通过 Go overlay 只隐去这两份现场副本，再校验完整源码范围。不要为了执行 vet 覆写或删除现场文件。

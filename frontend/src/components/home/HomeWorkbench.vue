@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,inject,nextTick,onBeforeUnmount,onMounted,ref,shallowRef,useId,watch} from 'vue'
+import {computed,inject,nextTick,onBeforeUnmount,onMounted,onUpdated,ref,shallowRef,useId,watch} from 'vue'
 import '../../home-design.css'
 import './workbench-layout.css'
 import {useWorkspace} from '../../workspace'
@@ -24,7 +24,7 @@ import NodeAttrPopover from './NodeAttrPopover.vue'
 import Modal from '../Modal.vue'
 import type {TrendPoint} from '../../presentation'
 import {latencySiteSamples,stableLatency} from '../../inspectorLatency'
-import {computeTipAnchor,focusUnlockChartTip,hideChartTip,leaveUnlockChartTip,showChartTip} from '../../chartTip'
+import {computeTipAnchor,dismissDetachedUnlockChartTip,focusUnlockChartTip,hideChartTip,leaveUnlockChartTip,showChartTip} from '../../chartTip'
 import {serviceDriftSummary} from '../../serviceDrift'
 import type {UnlockDetailItem} from '../../unlock'
 import {homeModelKey,weeklyHistoryKey} from './homeModel'
@@ -35,6 +35,10 @@ import {displayUnlockGroups} from '../../unlockGroupStore'
 const w=useWorkspace(),m=inject(homeModelKey)!
 const readingHintId=useId()
 const exitMode=ref(false),serviceView=ref('nodes')
+// A row removed by filtering or pagination doesn't necessarily receive mouseleave.
+onUpdated(dismissDetachedUnlockChartTip)
+watch(w.page,()=>hideChartTip())
+onBeforeUnmount(hideChartTip)
 watch(exitMode,()=>{m.headerSort.value=''})
 const latencyReview=shallowRef<{node:NodeOption;point:TrendPoint;target:string}>()
 watch([()=>w.project.value,exitMode,()=>w.hours.value],()=>{latencyReview.value=undefined})

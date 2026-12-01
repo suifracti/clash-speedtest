@@ -101,6 +101,10 @@ export function hideChartTip(){
  syncScrollListener()
 }
 
+export function dismissDetachedUnlockChartTip(){
+ if(unlockAnchor&&!unlockAnchor.isConnected)hideChartTip()
+}
+
 export function keepUnlockChartTip(){
  clearTimeout(unlockCloseTimer)
  unlockCloseTimer=undefined

@@ -70,6 +70,12 @@ describe('node selection through DOM controls',()=>{
       await flushPromises()
       expect(tip()).toBeNull()
       expect(document.activeElement).toBe(trigger.element)
+      await trigger.trigger('mouseenter')
+      expect(tip()).not.toBeNull()
+      w.search.value='no matching node'
+      await flushPromises()
+      expect(trigger.element.isConnected).toBe(false)
+      expect(tip()).toBeNull()
       expect(api.startAttempt).not.toHaveBeenCalled()
     }finally{vi.useRealTimers();hideChartTip();tipView.unmount()}
   })

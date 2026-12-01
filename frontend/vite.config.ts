@@ -5,7 +5,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
 
-if (!process.env.NODE_OPTIONS?.includes('--localstorage-file')) {
+// Node 26 needs a storage file, but Node 20 rejects this flag before a
+// Vitest worker can start. Check the running Node's capabilities first.
+if (process.allowedNodeEnvironmentFlags.has('--localstorage-file') && !process.env.NODE_OPTIONS?.includes('--localstorage-file')) {
   const storageFlag = `--localstorage-file=${path.join(os.tmpdir(), `cst-vitest-localstorage-${process.pid}.json`)}`
   process.env.NODE_OPTIONS = process.env.NODE_OPTIONS ? `${process.env.NODE_OPTIONS} ${storageFlag}` : storageFlag
 }
