@@ -1,4 +1,5 @@
 import {shallowRef} from 'vue'
+import type {ServiceDriftSummary} from './serviceDrift'
 
 export interface LatencySampleTipRow {
  seq:string
@@ -20,6 +21,8 @@ export interface UnlockTipItem {
  label:string
  tone:string
  reason?:string
+ serviceId?:string
+ sampling?:ServiceDriftSummary
 }
 
 export interface UnlockTipGroup {
@@ -34,16 +37,30 @@ export type ChartTipPayload=
  | {kind:'unlock-detail';title:string;groups:UnlockTipGroup[];x:number;y:number;below:boolean}
 
 export const activeChartTip=shallowRef<ChartTipPayload|null>(null)
+export const unlockChartTipId='cst-unlock-chart-tip'
 
 const dismissCallbacks=new Set<()=>void>()
 let scrollBound=false
+let unlockAnchor:HTMLElement|null=null
+let unlockCloseTimer:ReturnType<typeof setTimeout>|undefined
 
-function onGlobalScroll(){
- if(activeChartTip.value)activeChartTip.value=null
+function unlockPanel(){return document.getElementById(unlockChartTipId)}
+
+function onGlobalScroll(event:Event){
+ if(activeChartTip.value?.kind==='unlock-detail'&&event.target instanceof Node&&unlockPanel()?.contains(event.target))return
+ hideChartTip()
  if(dismissCallbacks.size){
   for(const fn of [...dismissCallbacks])fn()
  }
  syncScrollListener()
+}
+
+function onGlobalKeydown(event:KeyboardEvent){
+ if(event.key!=='Escape'||activeChartTip.value?.kind!=='unlock-detail')return
+ const anchor=unlockAnchor
+ if(anchor?.isConnected&&unlockPanel()?.contains(document.activeElement))anchor.focus({preventScroll:true})
+ hideChartTip()
+ event.preventDefault()
 }
 
 function syncScrollListener(){
@@ -51,9 +68,11 @@ function syncScrollListener(){
  const needed=!!activeChartTip.value||dismissCallbacks.size>0
  if(needed&&!scrollBound){
   window.addEventListener('scroll',onGlobalScroll,{capture:true,passive:true})
+  window.addEventListener('keydown',onGlobalKeydown)
   scrollBound=true
  }else if(!needed&&scrollBound){
   window.removeEventListener('scroll',onGlobalScroll,true)
+  window.removeEventListener('keydown',onGlobalKeydown)
   scrollBound=false
  }
 }
@@ -67,15 +86,41 @@ export function computeTipAnchor(el:HTMLElement|null,halfWidth=140,flipThreshold
  return {x,y:below?rect.bottom:rect.top,below}
 }
 
-export function showChartTip(payload:ChartTipPayload){
+export function showChartTip(payload:ChartTipPayload,anchor:HTMLElement|null=null){
+ keepUnlockChartTip()
+ if(anchor&&anchor===unlockAnchor&&activeChartTip.value?.kind==='unlock-detail')return
+ unlockAnchor=payload.kind==='unlock-detail'?anchor:null
  activeChartTip.value=payload
  syncScrollListener()
 }
 
 export function hideChartTip(){
- if(!activeChartTip.value)return
+ keepUnlockChartTip()
+ unlockAnchor=null
  activeChartTip.value=null
  syncScrollListener()
+}
+
+export function keepUnlockChartTip(){
+ clearTimeout(unlockCloseTimer)
+ unlockCloseTimer=undefined
+}
+
+export function leaveUnlockChartTip(event:MouseEvent|FocusEvent){
+ const opened=activeChartTip.value,panel=unlockPanel(),target=event.relatedTarget
+ if(opened?.kind!=='unlock-detail'||(event.currentTarget!==unlockAnchor&&event.currentTarget!==panel))return
+ if(target instanceof Node&&(unlockAnchor?.contains(target)||panel?.contains(target)))return
+ keepUnlockChartTip()
+ // The trigger and the teleported panel are separated by a small visual gap.
+ unlockCloseTimer=setTimeout(()=>{if(activeChartTip.value===opened)hideChartTip()},240)
+}
+
+export function focusUnlockChartTip(event:KeyboardEvent){
+ if(event.currentTarget!==unlockAnchor)return
+ const panel=unlockPanel()
+ if(!panel)return
+ event.preventDefault()
+ ;(panel.querySelector('button')||panel).focus({preventScroll:true})
 }
 
 export function registerTipDismiss(fn:()=>void){

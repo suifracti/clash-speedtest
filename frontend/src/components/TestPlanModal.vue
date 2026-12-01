@@ -11,6 +11,16 @@ import UnlockPicker from './UnlockPicker.vue'
 import {unlockServiceSkipReason} from '../unlock'
 
 const w=useWorkspace(),validation=ref(''),discoveringToken=ref(false),tokenNotice=ref('')
+const sampleModes=[{count:1,label:'单次验证 (1次)'},{count:4,label:'查漂移 (4次)'},{count:8,label:'深度查漂移 (8次)'}]
+function setServiceSamples(count:number){
+ if(w.plan.value&&!w.preparingPlan.value)w.plan.value.serviceSamples=count
+}
+function planExitDrift(){
+ if(!w.plan.value||w.preparingPlan.value)return
+ const selected=reputationServiceIds.value
+ if(!selected.some(id=>id!=='google_region'&&id!=='cloudflare_challenge'))reputationServiceIds.value=[...selected,'cloudflare_trace']
+ setServiceSamples(4)
+}
 async function refreshLocalToken(){
   if(discoveringToken.value)return
   discoveringToken.value=true;tokenNotice.value='';validation.value=''
@@ -69,7 +79,7 @@ const sectionTabs=computed(()=>{
  if(p.projects.includes('latency'))tabs.push({id:'latency',label:'延迟检测',meta:`${p.target==='all'?'四站':targets.find(t=>t.id===p.target)?.name||p.target} · ${p.samples}次`})
  if(p.projects.includes('download'))tabs.push({id:'download',label:'下载测速',meta:`${preferredDownloadSource.value==='ovh'?'OVH':'CF'} · ${adaptiveDownload.value?'稳定停':p.downloadMiB+' MiB'}`})
  if(p.projects.includes('service'))tabs.push({id:'service',label:'解锁检测',meta:standardServiceIds.value.length?`已选 ${standardServiceIds.value.length} 项`:'未选'})
- if(p.includeReputation)tabs.push({id:'reputation',label:'IP信誉/纯净度',meta:`已选 ${reputationServiceIds.value.length} 项`})
+ if(p.includeReputation)tabs.push({id:'reputation',label:'出口与信誉',meta:`已选 ${reputationServiceIds.value.length} 项`})
  return tabs
 })
 const skippedServices=computed(()=>{
@@ -161,17 +171,25 @@ async function submit(){
         <p class="muted small">遇到 403／429 自动换源一次。连接另计时，含换源每节点最多 {{w.plan.value.downloadSeconds*2}} 秒。</p>
       </div>
       <div v-if="w.plan.value.projects.includes('service')" v-show="activeSection==='service'" class="plan-section plan-tab-panel" role="tabpanel">
-        <UnlockPicker v-model="standardServiceIds" :catalog="standardCatalog"/>
         <div v-if="standardServiceIds.includes('antigravity')" class="inline-warning">
-          <p>Antigravity 会用已绑定账号核查 Google 内部地区（fetchUserInfo）并发起真实模型生成请求（可能消耗少量额度）；如需排查多出口负载均衡偶发送中，可将下方「每服务采样次数」设为 4 次或 8 次。</p>
+          <p>Antigravity 使用已绑定账号核查 Google 内部地区（fetchUserInfo），通过地区核查后可能发起真实模型生成请求并消耗额度。</p>
+          <div class="plan-sample-shortcuts" role="group" aria-label="Antigravity 采样快捷设置">
+            <button v-for="mode in sampleModes" :key="mode.count" type="button" class="button ghost small" :aria-pressed="(w.plan.value.serviceSamples??4)===mode.count" @click="setServiceSamples(mode.count)">{{mode.label}}</button>
+          </div>
+          <p v-if="w.plan.value.serviceSamples===1" class="small">当前仅单次采样，不会检测偶发送中或出口漂移。</p>
           <p class="plan-token-row">
             <span>凭据状态：<strong>{{w.token.value?.has_token?`已绑定 · ${w.token.value.source||'来源未记录'}`:'尚未绑定或待检测'}}</strong><template v-if="tokenNotice"> · {{tokenNotice}}</template></span>
             <button type="button" class="button ghost small" :disabled="discoveringToken" @click="refreshLocalToken">{{discoveringToken?'检测刷新中…':'检测 / 刷新凭据'}}</button>
           </p>
         </div>
+        <UnlockPicker v-model="standardServiceIds" :catalog="standardCatalog"/>
         <p class="muted small">连接复用按实际观测记录。关闭 HTTP 空闲连接不等于节点重连，也不能保证出口稳定。</p>
       </div>
       <div v-if="w.plan.value.includeReputation" v-show="activeSection==='reputation'" class="plan-section plan-tab-panel reputation-section" role="tabpanel">
+        <div class="plan-sample-shortcuts">
+          <button type="button" class="button ghost small" @click="planExitDrift">排查出口漂移（4次采样）</button>
+          <span class="small muted">仅调整计划，不会开始检测。</span>
+        </div>
         <ServicePicker v-model="reputationServiceIds" :catalog="reputationCatalog"/>
         <p class="muted small">IPPure（含 CF 系数与 ASN 人机比）、Ping0、IPQuery、IPLogs 均按独立源站保存，便于多站横向比对；Cloudflare 人机验证并行探测 3 个代表站点（仅观察不绕过）。</p>
       </div>
@@ -208,6 +226,8 @@ async function submit(){
 </template>
 
 <style scoped>
+.plan-sample-shortcuts{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:6px 0}
+.plan-sample-shortcuts .button[aria-pressed=true]{color:var(--cst-accent);border-color:var(--cst-accent);background:var(--cst-accent-soft);box-shadow:inset 0 0 0 1px var(--cst-accent);font-weight:700}
 .plan-layout{display:grid;grid-template-columns:minmax(0,1fr) 268px;gap:22px;align-items:start}
 .plan-editor{min-width:0;margin:0;padding:0;border:0}
 .plan-editor[disabled]{opacity:.7}

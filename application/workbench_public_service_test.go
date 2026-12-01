@@ -330,3 +330,38 @@ func TestWorkbenchServiceSampleCountSavedAndIdempotent(t *testing.T) {
 		t.Fatalf("replayed request made additional HTTP calls: %d", calls.Load())
 	}
 }
+
+func TestWorkbenchServiceSampleEvidenceSurvivesPersistence(t *testing.T) {
+	var calls atomic.Int32
+	app, _ := newPublicServiceApplication(t, func(profile, node string) (monitor.MonitoredNode, error) {
+		return monitor.MonitoredNode{NodeKey: node, NodeIdentityKey: "identity-a", ConfigRevisionKey: "revision-a"}, nil
+	}, func(req *http.Request) (*http.Response, error) {
+		if calls.Add(1) == 1 {
+			return publicServiceHTTPResponse(req, 200, "text/plain", "ip=203.0.113.5\nloc=JP\ncolo=NRT\n"), nil
+		}
+		return publicServiceHTTPResponse(req, 429, "text/plain", ""), nil
+	})
+	req := publicServiceRequest("sample-record-readback", "profile-a", "identity-a", "revision-a", "cloudflare_trace")
+	req.DriftSamples = 4
+	started, err := app.StartWorkbenchPublicServiceTest(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.publicServiceWG.Wait()
+	saved, err := app.GetWorkbenchPublicServiceAttempt(context.Background(), started.AttemptID, publicServiceQueryForTest(started))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.PersistenceState != "saved" || saved.Result == nil || saved.Result.Outcome != "rate_limited" {
+		t.Fatalf("unexpected saved attempt: %+v", saved)
+	}
+	var samples []publicservice.SampleRecord
+	d := saved.Result.Details
+	if err := json.Unmarshal([]byte(d["sample_records"]), &samples); err != nil {
+		t.Fatal(err)
+	}
+	if len(samples) != 2 || samples[0].Index != 1 || samples[0].IP != "203.0.113.5" || samples[1].Index != 2 || samples[1].HTTPStatus != 429 ||
+		d["drift_samples_planned"] != "4" || d["drift_samples_completed"] != "2" || calls.Load() != 2 {
+		t.Fatalf("sample evidence not preserved: samples=%+v details=%v", samples, d)
+	}
+}

@@ -2,6 +2,7 @@ import {type Attempt,type ServiceRule} from './domain'
 import {servicePassed} from './sharedResults'
 import type {IpType} from './ipKind'
 import config from './unlock-config.json'
+import {serviceDriftSummary} from './serviceDrift'
 export const antigravityBatchRisk=(nodes:number,ids:string[])=>nodes>3&&ids.includes('antigravity')?`Antigravity 将用同一账号从 ${nodes} 个节点的 IP 发起请求，有风控风险，也会消耗额度`:''
 export const unlockGroups=config.groups
 export const unlockGroup=(id:string)=>unlockGroups.find(g=>(g.ids as readonly string[]).includes(id))?.id||'legacy'
@@ -18,7 +19,7 @@ export function unlockResult(a?:Attempt,serviceId?:string,ipType?:IpType){
   const model=String(details.checked_model||'').replace(/^models\//,'')
   const progress=String(details.antigravity_progress||'')
   const googleRegion=String(details.google_region||'').toUpperCase()
-  const cfRegion=String(details.country_code||'').toUpperCase()
+  const cfRegion=String(details.cf_country||details.country_code||'').toUpperCase()
   const googleHint=googleRegion?` · Google 判定 ${googleRegion}`:''
   const exitHint=cfRegion?` · CF 观察 ${cfRegion}（不代表 Google）`:''
   let netHint=''
@@ -26,19 +27,19 @@ export function unlockResult(a?:Attempt,serviceId?:string,ipType?:IpType){
   const reply=String(details.reply_preview||'').trim()
   const modelNote=reply?`（回答“${reply}”）`:''
   const ttfbHint=details.google_ttfb_ms?` · Google 响应 ${details.google_ttfb_ms}ms`:''
-  const blockedHint=details.blocked_ips?` · 受阻出口 ${details.blocked_ips}`:''
-  if(servicePassed(a))return {state:'available',tone:'good',label:model?`模型可用（${model}）`:'模型可用',reason:(progress||'真实模型已回答')+modelNote+ttfbHint+googleHint+exitHint+netHint,region:googleRegion||region}
-  if(o==='flapping')return {state:'unavailable',tone:'warn',label:'偶发送中 / 漂移',reason:`${details.sample_success||0}/${details.sample_total||0} 次通过${blockedHint}${ttfbHint}${googleHint}${exitHint}${netHint}`,region:googleRegion||region}
-  if(o==='region_blocked')return {state:'unavailable',tone:'warn',label:googleRegion==='CN'?'出口送中（CN）':'地区不支持',reason:(r.error_message||'Google 返回当前地区不支持')+googleHint+exitHint+netHint,region:googleRegion||region}
-  if(o==='service_rejected')return {state:'unavailable',tone:'warn',label:'策略拦截',reason:(r.error_message||'模型请求被服务策略拦截')+googleHint+exitHint+netHint,region:googleRegion||region}
+  if(servicePassed(a))return {state:'available',tone:'good',label:model?`模型可用（${model}）`:'模型可用',reason:(progress||'真实模型已回答')+modelNote+ttfbHint+googleHint+exitHint+netHint,region:googleRegion}
+  if(o==='flapping')return {state:'unavailable',tone:'warn',label:'业务结论摇摆',reason:serviceDriftSummary(a,id)?.business||r.summary||'样本结论不一致',region:googleRegion}
+  if(o==='region_blocked')return {state:'unavailable',tone:'warn',label:googleRegion==='CN'?'Google 判定送中（CN）':'地区不支持',reason:(r.error_message||'Google 返回当前地区不支持')+googleHint+exitHint+netHint,region:googleRegion}
+  if(o==='service_rejected')return {state:'unavailable',tone:'warn',label:'策略拦截',reason:(r.error_message||'模型请求被服务策略拦截')+googleHint+exitHint+netHint,region:googleRegion}
   const agLabels:Record<string,string>={credentials_required:'需要凭据',auth_failed:'凭据失效',setup_required:'账号待开通',permission_denied:'权限不足',rate_limited:'额度受限'}
-  if(o&&agLabels[o])return {state:'unknown',tone:'warn',label:agLabels[o],reason:r.error_message||agLabels[o],region:googleRegion||region}
+  if(o&&agLabels[o])return {state:'unknown',tone:'warn',label:agLabels[o],reason:r.error_message||agLabels[o],region:googleRegion}
   const agBase=outcomeReasons[o||'']||''
   const agErr=(r.error_message||r.summary||'').trim()
   const agPhase=r.failure_phase&&!agErr.includes(r.failure_phase)?`（阶段：${r.failure_phase}）`:''
   const agDetail=agBase&&agErr?(agErr.includes(agBase)?agErr:`${agBase}：${agErr}`):(agErr||agBase||'未取得明确结论')
-  return {state:'unknown',tone:'empty',label:'无法判断',reason:agDetail+agPhase+googleHint+exitHint+netHint,region:googleRegion||region}
+  return {state:'unknown',tone:'empty',label:'无法判断',reason:agDetail+agPhase+googleHint+exitHint+netHint,region:googleRegion}
  }
+ if(o==='flapping')return {state:'unavailable',tone:'warn',label:'业务结论摇摆',reason:r.summary||r.error_message||'样本结论不一致',region}
  if(id==='cloudflare_challenge'){
   const detail=String(details.cf_challenge_detail||'').trim()
   if(o==='profiled')return {state:'available',tone:'good',label:'未触发 CF 盾',reason:detail||r.summary||'代表性 Cloudflare 站点均直通',region}
@@ -103,6 +104,14 @@ export function unlockShortName(id:string,fallback:string){
  return unlockServiceShortNames[id]||fallback.replace(/\s*解锁$/,'').replace(/\s*连通性$/,'')
 }
 export function unlockShortStatus(result:ReturnType<typeof unlockResult>,attempt?:Attempt){
+ const drift=serviceDriftSummary(attempt)
+ const ag=(attempt?.service_id||attempt?.rule.service_id)==='antigravity'
+ if(drift?.planned&&drift.planned>1){
+  const ratio=drift.passed===undefined?'':`${drift.passed}/${drift.planned} `
+  if(ag&&ratio&&drift.passed===0&&attempt?.result?.outcome==='region_blocked')return ratio+(result.region==='CN'?'送中':'地区受限')
+  if(drift.flapping||drift.ipDrift==='true'||drift.regionDrift==='true')return ratio+'漂移'
+  if(ag&&ratio&&result.state==='available'&&drift.passed===drift.planned)return ratio+(result.region||'可用')
+ }
  if(result.state==='available'){
   if(result.label.startsWith('完整'))return result.region?`完整 ${result.region}`:'完整'
   if(result.label.startsWith('模型可用'))return result.region?`可用 ${result.region}`:'可用'
@@ -172,8 +181,9 @@ export function unlockGroupDetailFor(group:{id:string;name:string;ids:readonly s
  const rank=(item:UnlockDetailItem)=>item.tone==='bad'?0:item.tone==='warn'?1:item.attempted&&!item.measured?2:item.tone==='good'?3:4
  const items:UnlockDetailItem[]=list.map(s=>{
   const measured=unlockMeasured(s.result.state),attempted=measured||(!!s.attempt?.result&&!(s.service_id==='disney_unlock'&&!servicePassed(s.attempt)))
-  const itemTone=s.result.tone!=='empty'?s.result.tone:attempted?'warn':'empty'
-  return {id:s.service_id,name:s.name,shortName:unlockShortName(s.service_id,s.name),attempt:s.attempt,result:s.result,shortStatus:unlockShortStatus(s.result,s.attempt),tone:itemTone,measured,attempted}
+  const shortStatus=unlockShortStatus(s.result,s.attempt)
+  const itemTone=shortStatus.endsWith('漂移')?'warn':s.result.tone!=='empty'?s.result.tone:attempted?'warn':'empty'
+  return {id:s.service_id,name:s.name,shortName:unlockShortName(s.service_id,s.name),attempt:s.attempt,result:s.result,shortStatus,tone:itemTone,measured,attempted}
  }).sort((a,b)=>rank(a)-rank(b))
  const attemptedItems=items.filter(item=>item.attempted)
  return {available,total,tone,label,reason,title,skipped:false,items,attemptedItems}

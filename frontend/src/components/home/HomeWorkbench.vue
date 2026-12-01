@@ -24,7 +24,9 @@ import NodeAttrPopover from './NodeAttrPopover.vue'
 import Modal from '../Modal.vue'
 import type {TrendPoint} from '../../presentation'
 import {latencySiteSamples,stableLatency} from '../../inspectorLatency'
-import {computeTipAnchor,hideChartTip,showChartTip} from '../../chartTip'
+import {computeTipAnchor,focusUnlockChartTip,hideChartTip,leaveUnlockChartTip,showChartTip} from '../../chartTip'
+import {serviceDriftSummary} from '../../serviceDrift'
+import type {UnlockDetailItem} from '../../unlock'
 import {homeModelKey,weeklyHistoryKey} from './homeModel'
 import {exitLanding} from '../../exitLanding'
 import {entryCountry,isAnycast,lineLabel,routeKind,routeLabel,routeTone} from '../../entryPath'
@@ -379,7 +381,7 @@ const overviewUnlockMap=computed(()=>overviewMode.value?Object.fromEntries(m.pag
  const groups=displayUnlockGroups.value.map(g=>({id:g.id,name:g.name,...unlockGroupDetailFor(g,catalog.value,serviceId=>m.shownService(n,serviceId),region,w.skipByApplicableRegions.value,w.settings.value?.unlock_service_regions,ipType)})).filter(g=>g.total>0||g.attemptedItems.length>0||(g.tone!=='empty'&&g.label!=='未测'&&g.label!=='—'))
  const itemRank=(tone:string)=>tone==='bad'?0:tone==='warn'?1:tone==='good'?2:3
  const seenIds=new Set<string>()
- const items=groups.flatMap(g=>g.attemptedItems.map(item=>({...item,groupName:g.name}))).filter(item=>{if(seenIds.has(item.id))return false;seenIds.add(item.id);return true}).sort((a,b)=>itemRank(a.tone)-itemRank(b.tone))
+ const items=groups.flatMap(g=>g.attemptedItems.map(item=>({...item,groupName:g.name}))).filter(item=>{if(seenIds.has(item.id))return false;seenIds.add(item.id);return true}).sort((a,b)=>Number(b.id==='antigravity')-Number(a.id==='antigravity')||itemRank(a.tone)-itemRank(b.tone))
  return [key(n),{groups,items}]
 })):{})
 const serviceGroupMap=computed(()=>showServiceGroups.value?Object.fromEntries(m.pageNodes.value.map(n=>{
@@ -393,28 +395,42 @@ function showOverviewLatencyTip(e:MouseEvent,n:NodeOption){
  if(!anchor)return
  showChartTip({kind:'overview-latency',title:`${nodeRowMeta.value[key(n)]?.displayName||n.display_name} · ${row.reviewing?'回看延迟':'延迟'}`,time:row.roundTime?date(row.roundTime):undefined,sub:row.sub||row.verdict.label,sites:row.tipSites,compare:row.compareTip||undefined,...anchor})
 }
+function unlockTipItem(item:UnlockDetailItem){
+ const sampling=serviceDriftSummary(item.attempt,item.id)
+ return {name:item.name,label:item.result.label,tone:item.tone,serviceId:item.id,sampling,
+  reason:item.result.reason==='检测规则通过'||item.result.reason===sampling?.business||(item.result.state==='available'&&(sampling?.planned??0)>1)?'':item.result.reason}
+}
+function showServiceChipTip(e:Event,n:NodeOption,item:UnlockDetailItem){
+ const trigger=e.currentTarget as HTMLElement|null
+ const anchor=computeTipAnchor(trigger,168,205)
+ if(!anchor)return
+ showChartTip({kind:'unlock-detail',title:`${nodeRowMeta.value[key(n)]?.displayName||n.display_name} · 服务解锁`,
+  groups:[{name:'单项检测',ratio:'',items:[unlockTipItem(item)]}],...anchor},trigger)
+}
 function showOverviewUnlockTip(e:MouseEvent,n:NodeOption){
  const data=overviewUnlockMap.value[key(n)]
  if(!data?.groups.length)return
- const anchor=computeTipAnchor(e.currentTarget as HTMLElement|null,168,210)
+ const trigger=e.currentTarget as HTMLElement|null
+ const anchor=computeTipAnchor(trigger,168,210)
  if(!anchor)return
  showChartTip({
   kind:'unlock-detail',
   title:`${nodeRowMeta.value[key(n)]?.displayName||n.display_name} · 服务解锁`,
-  groups:data.groups.map(g=>({name:g.name,ratio:g.total?`${g.available}/${g.total} 可用`:'待确认',items:g.attemptedItems.map(item=>({name:item.name,label:item.result.label,tone:item.tone,reason:item.result.reason&&item.result.reason!=='检测规则通过'?item.result.reason:''}))})),
+  groups:data.groups.map(g=>({name:g.name,ratio:g.total?`${g.available}/${g.total} 可用`:'待确认',items:g.attemptedItems.map(unlockTipItem)})),
   ...anchor,
- })
+ },trigger)
 }
 function showServiceGroupTip(e:MouseEvent,n:NodeOption,g:(typeof serviceGroupMap.value)[string][number]){
  if(!g.attemptedItems.length)return
- const anchor=computeTipAnchor(e.currentTarget as HTMLElement|null,168,210)
+ const trigger=e.currentTarget as HTMLElement|null
+ const anchor=computeTipAnchor(trigger,168,210)
  if(!anchor)return
  showChartTip({
   kind:'unlock-detail',
   title:`${nodeRowMeta.value[key(n)]?.displayName||n.display_name} · ${g.name}`,
-  groups:[{name:g.name,ratio:g.total?`${g.available}/${g.total} 可用`:'待确认',items:g.attemptedItems.map(item=>({name:item.name,label:item.result.label,tone:item.tone,reason:item.result.reason&&item.result.reason!=='检测规则通过'?item.result.reason:''}))}],
+  groups:[{name:g.name,ratio:g.total?`${g.available}/${g.total} 可用`:'待确认',items:g.attemptedItems.map(unlockTipItem)}],
   ...anchor,
- })
+ },trigger)
 }
 const weeklyRowMap=computed(()=>showSites.value?Object.fromEntries(m.pageNodes.value.map(n=>[key(n),{
  old:weeklyOld(n),
@@ -673,20 +689,21 @@ function keyNav(e:KeyboardEvent){
               <span v-else-if="downloadRows[key(n)].tone!=='empty'&&downloadRows[key(n)].metric!=='未测'" class="hd-ov-main"><b class="hd-pill" :class="downloadRows[key(n)].tone">{{downloadRows[key(n)].metric}}</b></span>
               <span v-else class="hd-empty-pill">未测速</span>
             </span>
-            <span role="cell" class="hd-ov-cell" @mouseenter="showOverviewUnlockTip($event,n)" @mouseleave="hideChartTip">
+            <span role="cell" class="hd-ov-cell" @mouseenter="showOverviewUnlockTip($event,n)" @mouseleave="leaveUnlockChartTip">
               <template v-if="overviewUnlockMap[key(n)].groups.length">
                 <span class="hd-ov-chips">
                   <span v-for="g in overviewUnlockMap[key(n)].groups" :key="g.id" class="hd-ov-chip" :class="g.tone" :title="g.title">{{g.name}} {{g.total?g.label:'待确认'}}</span>
                 </span>
                 <span v-if="overviewUnlockMap[key(n)].items.length" class="hd-ov-svc-list">
-                  <button v-for="item in overviewUnlockMap[key(n)].items.slice(0,3)" :key="item.id" type="button" class="hd-ov-svc-chip" :class="item.tone" :title="item.name+'：'+item.result.label+(item.result.reason?' · '+item.result.reason:'')" @click.stop="hideChartTip();m.showService(n,item.id)"><b>{{item.shortName}}</b><span>{{item.shortStatus}}</span></button>
+                  <button v-for="item in overviewUnlockMap[key(n)].items.slice(0,3)" :key="item.id" type="button" class="hd-ov-svc-chip" :class="item.tone" :aria-label="item.shortName+' '+item.shortStatus" @mouseenter="showServiceChipTip($event,n,item)" @mouseleave="leaveUnlockChartTip" @focus="showServiceChipTip($event,n,item)" @blur="leaveUnlockChartTip" @keydown.down="focusUnlockChartTip" @click.stop="hideChartTip();m.showService(n,item.id)"><b>{{item.shortName}}</b><span>{{item.shortStatus}}</span></button>
                   <span v-if="overviewUnlockMap[key(n)].items.length>3" class="hd-ov-tag empty">+{{overviewUnlockMap[key(n)].items.length-3}}</span>
                 </span>
               </template>
               <span v-else class="hd-empty-pill">未测解锁</span>
             </span>
             <span role="cell" class="hd-ov-cell">
-              <span v-if="exitRows[key(n)].reputationSources.length||exitRows[key(n)].cfChallenge.tone!=='empty'||exitRows[key(n)].exitKnown" class="hd-ov-chips" :title="exitRows[key(n)].purity.title">
+              <span v-if="exitRows[key(n)].reputationSources.length||exitRows[key(n)].cfChallenge.tone!=='empty'||exitRows[key(n)].exitKnown||exitRows[key(n)].ipDriftLabel" class="hd-ov-chips" :title="exitRows[key(n)].purity.title">
+                <span v-if="exitRows[key(n)].ipDriftLabel" class="hd-ov-chip warn">{{exitRows[key(n)].ipDriftLabel}}</span>
                 <span v-for="src in exitRows[key(n)].reputationSources.filter(s=>s.risk!==null).slice(0,2)" :key="src.id" class="hd-ov-chip" :class="src.tone" :title="src.detail">{{src.name}} {{src.risk}}</span>
                 <span v-if="exitRows[key(n)].reputationSources.filter(s=>s.risk!==null).length>2" class="hd-ov-chip empty">+{{exitRows[key(n)].reputationSources.filter(s=>s.risk!==null).length-2}}</span>
                 <span v-if="exitRows[key(n)].reputationIssues.length" class="hd-ov-chip warn" :title="exitRows[key(n)].reputationIssues.join(' · ')">{{exitRows[key(n)].reputationIssues[0]}}</span>
@@ -696,9 +713,10 @@ function keyNav(e:KeyboardEvent){
               <span v-else class="hd-empty-pill">未测出口</span>
             </span>
           </template>
-          <template v-if="exitMode"><template v-for="field in exitFields" :key="field"><span v-if="field==='line'" role="cell" class="hd-exit-cell hd-line-cell"><span class="hd-line-badge" :title="exitRows[key(n)].line">{{exitRows[key(n)].line}}</span><span v-if="exitRows[key(n)].route" class="hd-route-tag" :class="exitRows[key(n)].routeTone" :title="exitRows[key(n)].routeTitle">{{exitRows[key(n)].route}}</span></span><span v-else-if="field==='ip'" role="cell" class="hd-exit-cell"><code v-if="exitRows[key(n)].ip&&exitRows[key(n)].ip!=='—'" class="hd-ip-code">{{exitRows[key(n)].ip}}</code><span v-else class="hd-empty-pill">待查询</span></span><span v-else-if="field==='ipTag'" role="cell" class="hd-exit-cell hd-ip-cell"><span class="hd-ip-tag" :class="exitRows[key(n)].ipKind.tone" :title="'IP 类型：'+exitRows[key(n)].ipKind.detail">{{exitRows[key(n)].ipTag}}</span></span><span v-else-if="field==='cfChallenge'" role="cell" class="hd-exit-cell hd-cf-cell"><span class="hd-cf-tag" :class="exitRows[key(n)].cfChallenge.tone" :title="exitRows[key(n)].cfChallenge.label+' · '+exitRows[key(n)].cfChallenge.detail">{{exitRows[key(n)].cfChallenge.shortLabel}}</span></span><span v-else-if="field==='purity'" role="cell" class="hd-exit-cell hd-purity-cell" :class="exitRows[key(n)].purity.tone" :title="exitRows[key(n)].purity.title"><template v-if="exitRows[key(n)].reputationSources.length||exitRows[key(n)].reputationIssues.length"><span class="hd-rep-grid"><span v-for="src in exitRows[key(n)].reputationSources.filter(s=>s.risk!==null)" :key="src.id" class="hd-rep-chip" :class="src.tone" :title="src.detail"><b>{{src.name}}</b><i>{{src.risk}}</i></span><span v-for="iss in exitRows[key(n)].reputationIssues.slice(0,2)" :key="iss" class="hd-rep-chip issue" :title="exitRows[key(n)].reputationIssues.join(' · ')">{{iss}}</span></span><small v-if="exitRows[key(n)].purity.divergent" class="hd-rep-note warn">多站分歧大 · 风险分越低越净</small><small v-else-if="exitRows[key(n)].purity.singleFallback" class="hd-rep-note warn">仅单站返回 · 不可直接判纯净</small><small v-else-if="exitRows[key(n)].riskLabel.startsWith('机器')" class="hd-rep-note">{{exitRows[key(n)].riskLabel}}</small></template><span v-else class="hd-empty-pill">未测</span></span><span v-else role="cell" class="hd-exit-cell"><span class="hd-exit-pill" :class="exitRows[key(n)].tone" :title="exitRows[key(n)].detail">{{exitRows[key(n)].label==='未测'?'待检测':exitRows[key(n)].label}}</span></span></template></template>
+          <template v-if="exitMode"><template v-for="field in exitFields" :key="field"><span v-if="field==='line'" role="cell" class="hd-exit-cell hd-line-cell"><span class="hd-line-badge" :title="exitRows[key(n)].line">{{exitRows[key(n)].line}}</span><span v-if="exitRows[key(n)].route" class="hd-route-tag" :class="exitRows[key(n)].routeTone" :title="exitRows[key(n)].routeTitle">{{exitRows[key(n)].route}}</span></span><span v-else-if="field==='ip'" role="cell" class="hd-exit-cell"><code v-if="exitRows[key(n)].ip&&exitRows[key(n)].ip!=='—'" class="hd-ip-code">{{exitRows[key(n)].ip}}</code><span v-else class="hd-empty-pill">待查询</span><span v-if="exitRows[key(n)].ipDriftLabel" class="hd-ov-chip warn">{{exitRows[key(n)].ipDriftLabel}}</span></span><span v-else-if="field==='ipTag'" role="cell" class="hd-exit-cell hd-ip-cell"><span class="hd-ip-tag" :class="exitRows[key(n)].ipKind.tone" :title="'IP 类型：'+exitRows[key(n)].ipKind.detail">{{exitRows[key(n)].ipTag}}</span></span><span v-else-if="field==='cfChallenge'" role="cell" class="hd-exit-cell hd-cf-cell"><span class="hd-cf-tag" :class="exitRows[key(n)].cfChallenge.tone" :title="exitRows[key(n)].cfChallenge.label+' · '+exitRows[key(n)].cfChallenge.detail">{{exitRows[key(n)].cfChallenge.shortLabel}}</span></span><span v-else-if="field==='purity'" role="cell" class="hd-exit-cell hd-purity-cell" :class="exitRows[key(n)].purity.tone" :title="exitRows[key(n)].purity.title"><template v-if="exitRows[key(n)].reputationSources.length||exitRows[key(n)].reputationIssues.length"><span class="hd-rep-grid"><span v-for="src in exitRows[key(n)].reputationSources.filter(s=>s.risk!==null)" :key="src.id" class="hd-rep-chip" :class="src.tone" :title="src.detail"><b>{{src.name}}</b><i>{{src.risk}}</i></span><span v-for="iss in exitRows[key(n)].reputationIssues.slice(0,2)" :key="iss" class="hd-rep-chip issue" :title="exitRows[key(n)].reputationIssues.join(' · ')">{{iss}}</span></span><small v-if="exitRows[key(n)].purity.divergent" class="hd-rep-note warn">多站分歧大 · 风险分越低越净</small><small v-else-if="exitRows[key(n)].purity.singleFallback" class="hd-rep-note warn">仅单站返回 · 不可直接判纯净</small><small v-else-if="exitRows[key(n)].riskLabel.startsWith('机器')" class="hd-rep-note">{{exitRows[key(n)].riskLabel}}</small></template><span v-else class="hd-empty-pill">未测</span></span><span v-else role="cell" class="hd-exit-cell"><span class="hd-exit-pill" :class="exitRows[key(n)].tone" :title="exitRows[key(n)].detail">{{exitRows[key(n)].label==='未测'?'待检测':exitRows[key(n)].label}}</span></span></template></template>
           <span v-if="showVerdict&&!overviewMode" role="cell"><b class="hd-pill" :class="[verdicts[key(n)].tone,{'partial-sites':verdicts[key(n)].label.startsWith('部分站点不通')}]">{{verdicts[key(n)].label}}</b></span>
           <span v-if="showVerdict&&!overviewMode" role="cell" class="hd-num hd-purity-cell" :class="exitRows[key(n)].purity.tone" :title="exitRows[key(n)].purity.title">
+            <span v-if="exitRows[key(n)].ipDriftLabel" class="hd-ov-chip warn">{{exitRows[key(n)].ipDriftLabel}}</span>
             <template v-if="exitRows[key(n)].reputationSources.length||exitRows[key(n)].reputationIssues.length">
               <span class="hd-rep-grid compact">
                 <span v-for="src in exitRows[key(n)].reputationSources.filter(s=>s.risk!==null).slice(0,2)" :key="src.id" class="hd-rep-chip" :class="src.tone" :title="src.detail"><b>{{src.name}}</b><i>{{src.risk}}</i></span>
@@ -730,14 +748,14 @@ function keyNav(e:KeyboardEvent){
             </span>
           </template>
           <template v-if="showServiceGroups">
-            <div v-for="g in serviceGroupMap[key(n)]" :key="g.id" role="cell" class="hd-svc-cell hd-num" :class="[g.tone,{'hd-svc-cell-rich':g.attemptedItems.length>0}]" :title="g.title" @mouseenter="showServiceGroupTip($event,n,g)" @mouseleave="hideChartTip" @click.stop="hideChartTip();focus(n)">
+            <div v-for="g in serviceGroupMap[key(n)]" :key="g.id" role="cell" class="hd-svc-cell hd-num" :class="[g.tone,{'hd-svc-cell-rich':g.attemptedItems.length>0}]" :title="g.title" @mouseenter="showServiceGroupTip($event,n,g)" @mouseleave="leaveUnlockChartTip" @click.stop="hideChartTip();focus(n)">
               <template v-if="g.attemptedItems.length">
                 <div class="hd-svc-head-row">
                   <span class="hd-svc-pill compact" :class="g.tone"><i aria-hidden="true"/>{{g.total?g.label:'待确认'}}</span>
                   <span v-if="g.total>=2" class="hd-svc-bar" aria-hidden="true"><i :class="g.tone" :style="{width:Math.round(g.available/g.total*100)+'%'}"/></span>
                 </div>
                 <div class="hd-svc-items">
-                  <button v-for="item in g.attemptedItems.slice(0,6)" :key="item.id" type="button" class="hd-svc-item" :class="item.tone" :title="item.name+'：'+item.result.label+(item.result.reason?' · '+item.result.reason:'')" @click.stop="hideChartTip();m.showService(n,item.id)"><b>{{item.shortName}}</b><small>{{item.shortStatus}}</small></button>
+                  <button v-for="item in g.attemptedItems.slice(0,6)" :key="item.id" type="button" class="hd-svc-item" :class="item.tone" :aria-label="item.shortName+' '+item.shortStatus" @mouseenter="showServiceChipTip($event,n,item)" @mouseleave="leaveUnlockChartTip" @focus="showServiceChipTip($event,n,item)" @blur="leaveUnlockChartTip" @keydown.down="focusUnlockChartTip" @click.stop="hideChartTip();m.showService(n,item.id)"><b>{{item.shortName}}</b><small>{{item.shortStatus}}</small></button>
                   <span v-if="g.attemptedItems.length>6" class="hd-ov-tag empty">+{{g.attemptedItems.length-6}}</span>
                 </div>
               </template>

@@ -507,6 +507,9 @@ func (c Checker) Check(ctx context.Context, node monitor.MonitoredNode, rule Rul
 		if final.Details == nil {
 			final.Details = map[string]string{}
 		}
+		if c.DriftSamples >= 2 && c.DriftSamples <= 10 && rule.ServiceID != "ipok_ipv4" && rule.ServiceID != "ipok_ipv6" && final.Details["sample_records"] == "" {
+			attachSampleRecords(final.Details, nil, c.DriftSamples)
+		}
 		// Specialized rules may flatten transport errors. Restore a typed local
 		// constraint without discarding any earlier HTTP writes in a composite.
 		if final.Details["physical_constraint_failure"] == "true" && final.HTTPStatus == nil {
@@ -637,8 +640,10 @@ func (c Checker) Check(ctx context.Context, node monitor.MonitoredNode, rule Rul
 		}
 	}()
 	var agSession *antigravitySessionCache
+	var sampleCredential string
 	if rule.ServiceID == "antigravity" {
 		agSession = &antigravitySessionCache{}
+		sampleCredential = c.AntigravityToken
 	}
 	checkSample := func(sampleStarted time.Time) Result {
 		sampleCtx := ctx
@@ -687,15 +692,29 @@ func (c Checker) Check(ctx context.Context, node monitor.MonitoredNode, rule Rul
 		return c.checkOnce(sampleCtx, pinnedClient, node, rule, sampleStarted)
 	}
 
-	res1 := checkSample(startedAt)
+	multiSample := c.DriftSamples >= 2 && rule.ServiceID != "ipok_ipv4" && rule.ServiceID != "ipok_ipv6"
+	probeStarted := startedAt
+	if multiSample {
+		probeStarted = time.Now().UTC()
+	}
+	res1 := checkSample(probeStarted)
 	if dnsFailure != nil {
-		return res1
+		return finish(res1, startedAt)
 	}
 	driftTarget := c.DriftSamples
 	if driftTarget <= 1 || rule.ServiceID == "ipok_ipv4" || rule.ServiceID == "ipok_ipv6" ||
 		res1.Outcome == "credentials_required" || res1.Outcome == "not_executed" || res1.Outcome == "cancelled" {
 		if driftTarget == 1 {
 			recordSingleServiceSample(&res1)
+		}
+		if multiSample {
+			if res1.RequestCount > 0 {
+				if res1.Details == nil {
+					res1.Details = map[string]string{}
+				}
+				attachSampleRecords(res1.Details, []SampleRecord{makeSampleRecord(rule, res1, 1, sampleCredential)}, driftTarget)
+			}
+			res1 = finish(res1, startedAt)
 		}
 		final = res1
 		return final
@@ -764,6 +783,7 @@ func (c Checker) Check(ctx context.Context, node monitor.MonitoredNode, rule Rul
 	}
 
 	totalSamples := len(samples)
+	var records []SampleRecord
 	successSamples, failureSamples, unknownSamples, cancelledSamples, notExecutedSamples := 0, 0, 0, 0, 0
 	ipSamples := 0
 	var observedIPs, observedColos, observedOutcomes []string
@@ -774,6 +794,9 @@ func (c Checker) Check(ctx context.Context, node monitor.MonitoredNode, rule Rul
 	var cancelledSample *Result
 
 	for _, sample := range samples {
+		if sample.res.RequestCount > 0 {
+			records = append(records, makeSampleRecord(rule, sample.res, len(records)+1, sampleCredential))
+		}
 		if sample.outcome == "rate_limited" && limitedSample == nil {
 			r := sample.res
 			limitedSample = &r
@@ -834,6 +857,7 @@ func (c Checker) Check(ctx context.Context, node monitor.MonitoredNode, rule Rul
 		res1.Details = map[string]string{}
 	}
 	details := res1.Details
+	attachSampleRecords(details, records, driftTarget)
 	details["http_status_scope"] = "first_sample"
 	if samples[0].httpStatus != nil {
 		details["first_sample_http_status"] = fmt.Sprint(*samples[0].httpStatus)
@@ -978,7 +1002,7 @@ func attachAntigravityMultiSampleEvidence(samples []Result, details map[string]s
 				blockedRegions = append(blockedRegions, region)
 			}
 		}
-		if rawTTFB := strings.TrimSpace(r.Details["google_ttfb_ms"]); rawTTFB != "" {
+		if rawTTFB := strings.TrimSpace(r.Details["google_ttfb_ms"]); rawTTFB != "" && r.FailurePhase != "fetchUserInfo" {
 			if ttfb, err := strconv.ParseInt(rawTTFB, 10, 64); err == nil && ttfb > 0 {
 				sumTTFB += ttfb
 				if ttfbCount == 0 || ttfb < minTTFB {

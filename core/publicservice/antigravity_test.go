@@ -211,11 +211,11 @@ func TestAntigravityPrefersNewestIDEFlashOverLegacy25(t *testing.T) {
 
 func TestAntigravityMultiSampleReusesAccountDiscoveryAndTracksBlockedIPs(t *testing.T) {
 	rule, _ := RuleFor("antigravity")
-	var loadCalls, modelCalls, geoCalls, streamCalls atomic.Int32
+	var loadCalls, modelCalls, geoCalls, streamCalls, traceCalls atomic.Int32
 	checker := Checker{DriftSamples: 4, AntigravityToken: "test-secret", ClientFactory: fixtureClient(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Host == "www.cloudflare.com" {
 			// Alternate exit IP: round 1 & 3 JP, round 2 CN, round 4 JP
-			n := geoCalls.Load()
+			n := traceCalls.Add(1)
 			if n == 2 {
 				return fixtureResponse(req, 200, "text/plain", "ip=198.51.100.2\nloc=CN\ncolo=SZX\n"), nil
 			}

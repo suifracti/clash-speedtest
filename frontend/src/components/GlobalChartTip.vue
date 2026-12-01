@@ -1,10 +1,17 @@
 <script setup lang="ts">
-import {activeChartTip} from '../chartTip'
+import {activeChartTip,keepUnlockChartTip,leaveUnlockChartTip,unlockChartTipId} from '../chartTip'
+import ServiceSampleStrip from './ServiceSampleStrip.vue'
 </script>
 
 <template>
   <Teleport to="body">
-    <div v-if="activeChartTip" class="cst-chart-tip" :class="[`tip-${activeChartTip.kind}`,{below:activeChartTip.below}]" role="tooltip" :style="{left:activeChartTip.x+'px',top:activeChartTip.y+'px'}">
+    <div v-if="activeChartTip" class="cst-chart-tip" :class="[`tip-${activeChartTip.kind}`,{below:activeChartTip.below}]"
+      :id="activeChartTip.kind==='unlock-detail'?unlockChartTipId:undefined"
+      :role="activeChartTip.kind==='unlock-detail'?'dialog':'tooltip'"
+      :aria-labelledby="activeChartTip.kind==='unlock-detail'?'cst-unlock-tip-title':undefined"
+      :tabindex="activeChartTip.kind==='unlock-detail'?-1:undefined"
+      :style="{left:activeChartTip.x+'px',top:activeChartTip.y+'px'}"
+      @mouseenter="keepUnlockChartTip" @mouseleave="leaveUnlockChartTip" @focusin="keepUnlockChartTip" @focusout="leaveUnlockChartTip">
       <template v-if="activeChartTip.kind==='latency-samples'">
         <div class="cst-chart-tip-head"><span>{{activeChartTip.title}}</span><span v-if="activeChartTip.time">{{activeChartTip.time}}</span></div>
         <div v-if="activeChartTip.httpNote" class="response-tip-http">{{activeChartTip.httpNote}}</div>
@@ -28,8 +35,9 @@ import {activeChartTip} from '../chartTip'
         </ul>
         <div v-if="activeChartTip.compare" class="ov-tip-compare" :class="activeChartTip.compare.tone">{{activeChartTip.compare.text}}</div>
       </template>
-      <template v-else-if="activeChartTip.kind==='unlock-detail'">
-        <div class="cst-chart-tip-head"><span>{{activeChartTip.title}}</span><span>已保存解锁明细</span></div>
+      <div v-else-if="activeChartTip.kind==='unlock-detail'" class="unlock-tip-content"
+        :style="{maxHeight:activeChartTip.below?`max(0px, calc(100dvh - ${activeChartTip.y+20}px))`:`max(0px, ${activeChartTip.y-20}px)`}">
+        <div class="cst-chart-tip-head"><span id="cst-unlock-tip-title">{{activeChartTip.title}}</span><span>已保存解锁明细</span></div>
         <div v-for="g in activeChartTip.groups" :key="g.name" class="unlock-tip-group">
           <div class="unlock-tip-ghead"><strong>{{g.name}}</strong><span>{{g.ratio}}</span></div>
           <ul class="unlock-tip-items">
@@ -39,10 +47,13 @@ import {activeChartTip} from '../chartTip'
                 <b class="unlock-tip-state" :class="item.tone">{{item.label}}</b>
               </div>
               <small v-if="item.reason" class="unlock-tip-reason">{{item.reason}}</small>
+              <small v-if="item.sampling?.business" class="unlock-tip-reason" :class="{warn:item.sampling.flapping}">{{item.sampling.business}}</small>
+              <small v-if="item.sampling?.observation" class="unlock-tip-reason" :class="{warn:item.sampling.ipDrift==='true'||item.sampling.regionDrift==='true'}">{{item.sampling.observation}}</small>
+              <ServiceSampleStrip v-if="item.sampling?.records?.length&&item.sampling.planned&&item.sampling.planned>1" compact :records="item.sampling.records" :planned="item.sampling.planned" :service-id="item.serviceId"/>
             </li>
           </ul>
         </div>
-      </template>
+      </div>
     </div>
   </Teleport>
 </template>
@@ -50,7 +61,10 @@ import {activeChartTip} from '../chartTip'
 <style>
 .tip-latency-samples{min-width:196px;max-width:276px;gap:5px}
 .tip-overview-latency{min-width:228px;max-width:308px;gap:6px}
-.tip-unlock-detail{min-width:236px;max-width:336px;gap:7px}
+.cst-chart-tip.tip-unlock-detail{width:min(320px,calc(100vw - 20px));min-width:0;max-width:none;padding:0;pointer-events:auto}
+.tip-unlock-detail::before{content:"";position:absolute;inset:100% 0 auto;height:11px}
+.tip-unlock-detail.below::before{inset:auto 0 100%}
+.unlock-tip-content{display:grid;gap:7px;padding:8px 11px;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
 .response-tip-http{padding:3px 7px;border-radius:6px;background:var(--cst-warn-bg);color:var(--cst-warn);font-size:10.5px;font-weight:600;line-height:1.4}
 .response-tip-list,.ov-tip-list,.unlock-tip-items{list-style:none;margin:0;padding:0;display:grid;gap:3px}
 .response-tip-list li,.ov-tip-list li{display:flex;align-items:center;gap:6px;font-size:11px;font-variant-numeric:tabular-nums}
@@ -77,4 +91,5 @@ import {activeChartTip} from '../chartTip'
 .unlock-tip-name{font-weight:600;color:var(--cst-text)}
 .unlock-tip-state{font-size:10.5px;font-weight:650;white-space:nowrap}
 .unlock-tip-reason{font-size:10px;line-height:1.4;color:var(--cst-muted);white-space:normal;overflow-wrap:anywhere}
+.unlock-tip-reason.warn,.unlock-tip-state.warn{color:color-mix(in srgb,var(--cst-warn) 70%,var(--cst-text))}
 </style>

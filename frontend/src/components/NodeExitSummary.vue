@@ -1,15 +1,30 @@
 <script setup lang="ts">
-import {computed,ref} from 'vue'
-import {date,type Attempt} from '../domain'
+import {computed,ref,watch} from 'vue'
+import {date,key,type Attempt} from '../domain'
 import {attemptObservedAt,latestServices} from '../nodeQuality'
 import {serviceIsProfile} from '../sharedResults'
 import {unlockResult} from '../unlock'
 import {toExitRecord,completeExitFamilies,exitAddressRows,reputationRows,riskScore,formattedRisk,detailFields,compactExitStatus,reputationAddressHint,exitField,type ExitRecord} from '../exitSummaryPresentation'
 import Modal from './Modal.vue'
+import RecordedBars from './RecordedBars.vue'
+import ServiceSamplingEvidence from './ServiceSamplingEvidence.vue'
+import {exitIPDriftLabel} from '../serviceDrift'
+import type {TrendPoint} from '../presentation'
 
-const props=withDefaults(defineProps<{attempts?:Attempt[];compact?:boolean}>(),{attempts:()=>[]})
+const props=withDefaults(defineProps<{attempts?:Attempt[];compact?:boolean;nodeScope?:string}>(),{attempts:()=>[]})
 const open=ref(false)
+const selected=ref<Record<string,string>>({})
+watch(()=>props.nodeScope,()=>{selected.value={};open.value=false},{flush:'sync'})
 const currentRecords=computed(()=>completeExitFamilies(latestServices(props.attempts).filter(a=>serviceIsProfile(a)&&!String(a.service_id||a.rule.service_id).startsWith('ipok_')).map(a=>toExitRecord(a,attemptObservedAt(a)))))
+const driftBadge=computed(()=>currentRecords.value.map(r=>exitIPDriftLabel(r.attempt)).find(Boolean))
+const samplingRows=computed(()=>currentRecords.value.filter(r=>!!r.attempt.result).map(record=>{
+ const latest=record.attempt,scope=key(latest),id=record.serviceId
+ const attempts=[...new Map(props.attempts.filter(a=>(a.service_id||a.rule.service_id)===id&&!!a.result&&key(a)===scope&&a.node_key===latest.node_key).map(a=>[a.attempt_id,a])).values()]
+  .sort((a,b)=>Date.parse(attemptObservedAt(a))-Date.parse(attemptObservedAt(b))||a.attempt_id.localeCompare(b.attempt_id)).slice(-12)
+ const points=attempts.map<TrendPoint>(a=>({id:a.attempt_id,time:attemptObservedAt(a),value:null,tone:'empty',description:a.result?.summary||'',attempts:[a]}))
+ const attempt=attempts.find(a=>a.attempt_id===selected.value[id])||latest
+ return {id,provider:record.provider,points,attempt,historical:attempt.attempt_id!==latest.attempt_id,status:toExitRecord(attempt,attemptObservedAt(attempt)).status}
+}))
 const records=computed(()=>{
  const groups=new Map<string,typeof currentRecords.value>()
  for(const record of currentRecords.value){
@@ -46,6 +61,7 @@ const providerCaption=(r?:ExitRecord)=>!r?'没有保存记录':!r.confirmed?[r.a
 
 <template>
  <div class="node-exit-summary" :class="{compact}" aria-label="已保存的出口画像摘要">
+  <span v-if="driftBadge" class="cf-challenge-pill warn">{{driftBadge}}</span>
   <template v-if="compact">
    <button v-if="!currentRecords.length" type="button" class="node-exit-compact" @click="open=true">出口 / 信誉未查询</button>
    <template v-else>
@@ -87,6 +103,14 @@ const providerCaption=(r?:ExitRecord)=>!r?'没有保存记录':!r.confirmed?[r.a
    <span v-else class="node-exit-summary-empty">出口画像：未查询</span>
    <div class="node-exit-footer"><time v-if="latestAt">{{date(latestAt)}}</time><button class="node-exit-open" type="button" @click="open=true">来源详情（{{detailCount}}）</button></div>
   </template>
+  <div v-if="nodeScope&&samplingRows.length" class="exit-sampling-list">
+   <section v-for="row in samplingRows" :key="row.id" class="exit-sampling-row">
+    <header><strong>{{row.provider}}</strong><span>{{row.status}}</span></header>
+    <div v-if="row.points.length" class="exit-sampling-history"><span>历次记录</span><RecordedBars :service-id="row.id" :points="row.points" :label="row.provider+' 历次记录'" :selected="row.attempt.attempt_id" @open="selected[row.id]=$event.id"/></div>
+    <button v-if="row.historical" type="button" class="text-button" @click="delete selected[row.id]">查看历史轮次 · 回到最新</button>
+    <ServiceSamplingEvidence :attempt="row.attempt"/>
+   </section>
+  </div>
  </div>
  <Modal v-if="open" title="已保存的出口画像" wide @close="open=false">
   <p class="small muted">各来源独立显示。地址已取得不代表信誉正常；绑定网卡不等于实际绕过 TUN。最新查询失败时，过去的成功只作为历史记录。</p>
@@ -95,17 +119,24 @@ const providerCaption=(r?:ExitRecord)=>!r?'没有保存记录':!r.confirmed?[r.a
    <header><strong>{{record.provider}} · {{record.family}}</strong><span :class="record.confirmed?'good':'warn'">{{record.status}}</span></header>
    <dl class="node-exit-fields"><div v-for="item in detailFields(record)" :key="item.label"><dt>{{item.label}}</dt><dd><code v-if="item.label==='IP'">{{item.value}}</code><template v-else>{{item.value}}</template></dd></div></dl>
    <p v-if="record.attempt.result?.summary">服务摘要：{{record.attempt.result.summary}}</p><p v-if="record.attempt.result?.error_message" class="warn">失败原因：{{record.attempt.result.error_message}}</p>
+   <ServiceSamplingEvidence :attempt="record.attempt"/>
    <details><summary>原始服务记录</summary><pre>{{JSON.stringify(record.attempt,null,2)}}</pre></details>
   </article>
   <article v-for="record in historicalRecords" :key="`history-${record.attempt.attempt_id}`" class="node-exit-evidence node-exit-history">
    <header><strong>{{record.provider}} · {{record.family}} · 历史记录</strong><span class="warn">历史有效画像 · 不代表当前</span></header>
    <dl class="node-exit-fields"><div v-for="item in detailFields(record,true)" :key="item.label"><dt>{{item.label}}</dt><dd><code v-if="item.label==='IP'">{{item.value}}</code><template v-else>{{item.value}}</template></dd></div></dl>
+   <ServiceSamplingEvidence :attempt="record.attempt"/>
    <details><summary>原始服务记录</summary><pre>{{JSON.stringify(record.attempt,null,2)}}</pre></details>
   </article>
  </Modal>
 </template>
 
 <style scoped>
+.exit-sampling-list{display:grid;gap:7px;margin-top:8px}
+.exit-sampling-row{display:grid;gap:4px;border-top:1px solid var(--cst-line);padding-top:6px;min-width:0;overflow-wrap:anywhere}
+.exit-sampling-row header,.exit-sampling-history{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px}
+.exit-sampling-row header strong{color:var(--cst-text)}
+.exit-sampling-row button.text-button{justify-self:start}
 .node-exit-summary{min-width:0;font-size:12px;line-height:1.5;color:var(--muted)}
 .node-exit-compact,.node-exit-provider{border:0;background:none;padding:0;text-align:left;color:inherit;font:inherit;cursor:pointer}
 

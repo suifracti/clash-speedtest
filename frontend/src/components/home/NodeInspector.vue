@@ -217,7 +217,7 @@ function run(){if(props.readOnly)return;m.closeHover();props.exitOnly?w.openRepu
         <li v-for="(step,index) in exitPath" :key="step.id"><small>{{step.label}}</small><span :title="step.id==='exit'&&!landing.exitKnown?'出口还没检测，这里按节点名称推断':''">{{step.value}}</span><i v-if="index<exitPath.length-1" aria-hidden="true">→</i></li>
       </ol>
       <p v-if="pathNotice" class="exit-path-notice">{{pathNotice}}</p>
-      <p class="landing-result" :class="landing.tone">{{landing.label}}</p><div class="landing-sources"><span v-for="tag in landing.tags" :key="tag">{{tag}}</span></div><NodeExitSummary compact :attempts="attempts"/>
+      <p class="landing-result" :class="landing.tone">{{landing.label}}</p><div class="landing-sources"><span v-for="tag in landing.tags" :key="tag">{{tag}}</span></div><NodeExitSummary compact :attempts="attempts" :node-scope="key(node)+'|'+node.node_key"/>
       </template>
     </div>
 

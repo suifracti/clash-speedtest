@@ -61,16 +61,18 @@ func checkAntigravityObserved(ctx context.Context, client *http.Client, token st
 		for _, key := range []string{"ip", "country_code", "cloudflare_colo"} {
 			r.Details[key] = exit.Details[key]
 		}
+		r.Details["cf_country"] = exit.Details["country_code"]
+		r.Details["cf_colo"] = exit.Details["cloudflare_colo"]
 	} else {
 		r.Details["exit_observation_state"] = "未获取到出口；不影响模型判定"
 	}
 	if r.Outcome == "matched" {
 		r.Summary, r.ErrorMessage = r.ErrorMessage, ""
 	}
-	return r
+	return finish(r, started)
 }
 
-func fetchAntigravityGoogleRegion(ctx context.Context, client *http.Client, token string) (regionCode string, blocked bool, reqCount int, bytesRead int64, errMsg string) {
+func fetchAntigravityGoogleRegion(ctx context.Context, client *http.Client, token string, result *Result) (regionCode string, blocked bool, reqCount int, bytesRead int64, errMsg string) {
 	if client == nil || strings.TrimSpace(token) == "" {
 		return "", false, 0, 0, ""
 	}
@@ -85,36 +87,37 @@ func fetchAntigravityGoogleRegion(ctx context.Context, client *http.Client, toke
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "antigravity/2.14.0")
 	reqCount = 1
+	reqStart := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", false, reqCount, 0, ""
 	}
 	defer resp.Body.Close()
+	result.Details["google_region_ttfb_ms"] = strconv.FormatInt(max(int64(1), time.Since(reqStart).Milliseconds()), 10)
+	result.HTTPStatus = &resp.StatusCode
+	if serviceRateLimit(result, resp, false) {
+		return "", false, reqCount, 0, ""
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8192))
 	bytesRead = int64(len(body))
 	if err != nil && len(body) == 0 {
 		return "", false, reqCount, bytesRead, ""
 	}
+	var info struct {
+		RegionCode string `json:"regionCode"`
+	}
+	code := ""
+	if json.Unmarshal(body, &info) == nil {
+		code = sampleRegion(info.RegionCode)
+	}
 	lower := strings.ToLower(string(body))
 	if resp.StatusCode >= 400 && (strings.Contains(lower, "user location is not supported") || strings.Contains(lower, "location is not supported for the api")) {
-		return "", true, reqCount, bytesRead, "Google 内部地区接口拒绝当前出口"
+		return code, true, reqCount, bytesRead, "Google 内部地区接口拒绝当前出口"
 	}
 	if resp.StatusCode != http.StatusOK {
 		return "", false, reqCount, bytesRead, ""
 	}
-	var info struct {
-		RegionCode string `json:"regionCode"`
-	}
-	if json.Unmarshal(body, &info) == nil {
-		code := strings.ToUpper(strings.TrimSpace(info.RegionCode))
-		if len(code) == 2 {
-			regionCode = code
-			if code == "CN" || code == "HK" || code == "MO" {
-				return regionCode, true, reqCount, bytesRead, ""
-			}
-		}
-	}
-	return regionCode, false, reqCount, bytesRead, ""
+	return code, code == "CN" || code == "HK" || code == "MO", reqCount, bytesRead, ""
 }
 
 // checkAntigravity uses the existing internal service route, not a public API
@@ -273,9 +276,15 @@ func checkAntigravity(ctx context.Context, client *http.Client, token string, st
 
 	// Check Google's internal geofence BEFORE model generation so blocked regions
 	// (e.g. CN/HK/MO) stop cleanly without burning model generation tokens.
-	googleRegion, geoBlocked, geoReqs, geoBytes, geoErr := fetchAntigravityGoogleRegion(ctx, client, token)
+	googleRegion, geoBlocked, geoReqs, geoBytes, geoErr := fetchAntigravityGoogleRegion(ctx, client, token, &r)
 	r.RequestCount += geoReqs
 	r.BytesRead += geoBytes
+	if geoBlocked || r.Outcome == "rate_limited" {
+		r.Details["google_ttfb_ms"] = r.Details["google_region_ttfb_ms"]
+	}
+	if r.Outcome == "rate_limited" {
+		return end(r.Outcome, "fetchUserInfo", r.ErrorMessage)
+	}
 	if googleRegion != "" {
 		r.Details["google_region"] = googleRegion
 		r.Details["service_region"] = googleRegion
@@ -554,4 +563,3 @@ func geminiModelVersion(id string) (major int, minor int) {
 	}
 	return major, minor
 }
-

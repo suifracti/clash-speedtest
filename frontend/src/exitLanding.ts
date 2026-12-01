@@ -4,6 +4,8 @@ import {compactExitStatus,exitField,riskScore,toExitRecord} from './exitSummaryP
 import {ipKindFromLatest} from './ipKind'
 import {nodeRegionLabel} from './nodePresentation'
 import {unlockResult} from './unlock'
+import {exitIPDriftLabel} from './serviceDrift'
+import {serviceIsProfile} from './sharedResults'
 const codes='CN HK MO TW JP SG US KR GB DE FR NL AU CA RU TH MY VN PH ID IN TR AE AR BR IT ES SE CH PL ZA KH EG NG PK'.split(' ')
 const english=new Intl.DisplayNames(['en'],{type:'region'})
 function country(value?:string){const v=(value||'').trim().toUpperCase();if(['XX','ZZ'].includes(v))return '';if(/香港|HONG\s*KONG/i.test(v))return 'HK';if(/澳门|MACAU|MACAO/i.test(v))return 'MO';if(/台湾|TAIWAN/i.test(v))return 'TW';if(/^[A-Z]{2}$/.test(v))return v==='UK'?'GB':v;return codes.find(c=>[nodeRegionLabel(c),english.of(c)].some(name=>name?.toUpperCase()===v))||(/中国大陆|中国|MAINLAND CHINA/i.test(v)?'CN':'')}
@@ -19,6 +21,7 @@ export interface ReputationSourceItem {
 function riskTone(score:number):'good'|'warn'|'bad'{return score<=25?'good':score<=60?'warn':'bad'}
 export function exitLanding(node:Pick<NodeOption,'country_code'>,attempts:Attempt[]){
  const latest=latestServices(attempts),find=(id:string)=>latest.find(a=>(a.service_id||a.rule.service_id)===id),pure=find('ippure_ip_quality'),ping=find('ping0_ipv4')||find('ping0_ip_quality'),ping6=find('ping0_ipv6'),ipquery=find('ipquery_ip_quality'),iplogs=find('iplogs_ip_quality'),cf=find('cloudflare_trace')
+ const ipDriftLabel=latest.filter(a=>serviceIsProfile(a)).map(exitIPDriftLabel).find(Boolean)||''
  const valid=(a?:Attempt)=>a?.result?.outcome==='profiled'
  const ipRecord=[find('exit_ipv4'),pure,ping,ipquery,iplogs,cf,find('exit_ipv6')].find(a=>valid(a)&&exitField(a!,'ip'))
  const library=[...new Set([pure,ping,ping6,ipquery,iplogs].filter(a=>valid(a)).map(a=>country(exitField(a!,'country_code','country','location'))).filter(Boolean))]
@@ -116,5 +119,5 @@ export function exitLanding(node:Pick<NodeOption,'country_code'>,attempts:Attemp
    rank:cfChallengeRes.tone==='good'?0:cfChallengeRes.tone==='warn'?1:2,
   }
   :{shortLabel:cfChallengeAttempt?.result?'异常':'未测',label:cfChallengeAttempt?.result?cfChallengeRes?.label||'无法判断':'未测',tone:'empty' as const,detail:cfChallengeRes?.reason||'尚未进行 Cloudflare 人机验证检测',rank:null as number|null}
- return {purity,reputationSources,reputationIssues,cfChallenge,consensusRegion,googleNote,region:mainland?.region||google||cfRegion||library[0]||expected,org:ipRecord?exitField(ipRecord,'organization','org','isp'):'',exitKnown:!!library.length||!!cfRegion||!!google,riskLabel:risk?risk.label+' '+Math.round(riskValue!)+(risk.label==='机器'?'%':''):'未测',riskTone:riskValue===undefined?'empty':riskValue>=70?'bad':riskValue>=30?'warn':'good',ip:maskedIP(ipRecord?exitField(ipRecord,'ip'):''),country:library.join(' / ')||'—',label,tone:mainland?'bad':mismatch?'warn':count===3&&expected?'good':'empty',tags,detail:tags.join(' · '),pure:field(pure,'risk_score','fraud_score'),ping:[field(ping,'risk_score'),field(ping6,'risk_score')].join(' / '),cf:field(pure,'cf_risk_score'),traffic:valid(pure)&&exitField(pure!,'asn_human_percent')&&exitField(pure!,'asn_bot_percent')?`${exitField(pure!,'asn_human_percent')}% / ${exitField(pure!,'asn_bot_percent')}%`:'—',ipKind}
+ return {purity,reputationSources,reputationIssues,cfChallenge,consensusRegion,googleNote,ipDriftLabel,region:mainland?.region||google||cfRegion||library[0]||expected,org:ipRecord?exitField(ipRecord,'organization','org','isp'):'',exitKnown:!!library.length||!!cfRegion||!!google,riskLabel:risk?risk.label+' '+Math.round(riskValue!)+(risk.label==='机器'?'%':''):'未测',riskTone:riskValue===undefined?'empty':riskValue>=70?'bad':riskValue>=30?'warn':'good',ip:maskedIP(ipRecord?exitField(ipRecord,'ip'):''),country:library.join(' / ')||'—',label,tone:mainland?'bad':mismatch?'warn':count===3&&expected?'good':'empty',tags,detail:tags.join(' · '),pure:field(pure,'risk_score','fraud_score'),ping:[field(ping,'risk_score'),field(ping6,'risk_score')].join(' / '),cf:field(pure,'cf_risk_score'),traffic:valid(pure)&&exitField(pure!,'asn_human_percent')&&exitField(pure!,'asn_bot_percent')?`${exitField(pure!,'asn_human_percent')}% / ${exitField(pure!,'asn_bot_percent')}%`:'—',ipKind}
 }

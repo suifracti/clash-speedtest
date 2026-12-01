@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ServiceSamplingEvidence from './ServiceSamplingEvidence.vue'
 import {computed,onBeforeUnmount,onMounted,ref} from 'vue'
 import {api,saveFile} from '../api'
 import {bytes,date,key,scope,stateLabel,type ManualRoundDetail,type ManualRoundSummary,type MeasurementRoundItem,type NodeOption} from '../domain'
@@ -293,6 +294,7 @@ function openRetestIssues(){
         <span class="mr-pill" :class="row.status">{{row.resultLabel}}</span>
         <small v-if="row.item.download?.result&&row.item.download.result.bytes_read>0" :title="row.item.download.result.bytes_read+' 字节'">已读 {{bytes(row.item.download.result.bytes_read)}}</small>
         <small v-if="row.evidenceText">{{row.evidenceText}}</small>
+        <ServiceSamplingEvidence v-if="row.item.service?.result" :attempt="row.item.service" :service-id="row.item.service_id"/>
        </td>
        <td>
         <span class="mr-pill" :class="stateTone(row.item.persistence_state)">{{stateLabel(row.item.persistence_state)}}</span>

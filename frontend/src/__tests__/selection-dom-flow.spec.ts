@@ -3,9 +3,10 @@ import {DOMWrapper,flushPromises,mount,type VueWrapper} from '@vue/test-utils'
 import HomeView from '../components/HomeView.vue'
 import {createWorkspace,workspaceKey} from '../workspace'
 import {api} from '../api'
-import {key,type LatencyTest,type MonitorSample,type NodeOption,type Plan} from '../domain'
+import {key,type Attempt,type LatencyTest,type MonitorSample,type NodeOption,type Plan} from '../domain'
 import {nodeDisplayName} from '../nodePresentation'
-import {activeChartTip} from '../chartTip'
+import {activeChartTip,hideChartTip} from '../chartTip'
+import GlobalChartTip from '../components/GlobalChartTip.vue'
 
 vi.hoisted(()=>{const items=new Map<string,string>();Object.defineProperty(window,'localStorage',{configurable:true,value:{getItem:(k:string)=>items.get(k)||null,setItem:(k:string,v:string)=>items.set(k,v),clear:()=>items.clear()}})})
 vi.mock('../api',async importOriginal=>{const actual=await importOriginal<typeof import('../api')>();return {...actual,api:{...actual.api,latencyHistoryScopes:vi.fn(async()=>[]),batches:vi.fn(async()=>[]),revisions:vi.fn(async()=>[]),refreshJobs:vi.fn(async()=>[]),latencyHistory:vi.fn(async()=>({tests:[],has_more:false,complete:true})),measurementRounds:vi.fn(async()=>[]),createRound:vi.fn(async()=>undefined),finishRound:vi.fn(async()=>undefined),latencySummaries:vi.fn(async(nodes:NodeOption[])=>nodes.map(()=>({tests:[],complete:true,has_more:false}))),attemptHistory:vi.fn(async()=>({attempts:[],complete:true,has_more:false})),monitorSamples:vi.fn(async()=>({items:[],has_more:false,next_cursor:''})),startLatency:vi.fn(),startAttempt:vi.fn(),createJob:vi.fn()}}})
@@ -32,6 +33,47 @@ beforeEach(()=>{window.localStorage.clear();window.sessionStorage.clear();vi.cle
 afterEach(()=>{expect(vi.mocked(fetch).mock.calls.filter(([url,options])=>!((String(url)==='/api/clash/node-status'&&options?.method==='POST')||(String(url)==='/api/clash/usage'&&options?.method==='GET')))).toEqual([]);wrapper?.unmount();w?.dispose();wrapper=undefined;w=undefined;document.body.innerHTML='';vi.unstubAllGlobals()})
 
 describe('node selection through DOM controls',()=>{
+  it.each(['combined','service'] as const)('keeps %s unlock details open during pointer transfer and reveals saved sample reasons',async project=>{
+    const {w,wrapper}=attach([a],['airport-a'])
+    const finished_at=new Date().toISOString()
+    const reason='Google 模型请求未得到回复'
+    const attempt:Attempt={...a,service_id:'antigravity',attempt_id:'unknown-samples',request_id:'probe',requested_at:finished_at,execution_state:'failed',persistence_state:'saved',rule:{target_url:'https://fixture.invalid',service_id:'antigravity'},result:{outcome:'transport_error',error_message:reason,finished_at,bytes_read:0,details:{sample_planned:'4',sample_total:'4',sample_success:'0',sample_records:JSON.stringify([{index:1,outcome:'transport_error',status:'failed',reason:'第一个样本已记录连接失败'},{index:2,outcome:'timed_out',status:'failed',reason:'第二个样本已记录超时'}])}}}
+    w.catalog.value=[{service_id:'antigravity',name:'Google Antigravity',category:'AI',description:'',result_kind:'model',success_criterion:'',timeout_seconds:30}]
+    w.displayServiceIds.value=['antigravity'];w.project.value=project
+    await flushPromises()
+    w.services.value[key(a)]=[attempt]
+    await flushPromises()
+    const tipView=mount(GlobalChartTip)
+    const trigger=wrapper.get(project==='combined'?'.hd-ov-svc-chip':'.hd-svc-item')
+    const tip=()=>document.querySelector<HTMLElement>('.tip-unlock-detail')
+    vi.useFakeTimers()
+    try{
+      await trigger.trigger('mouseenter')
+      expect(tip()?.textContent).toContain('无法判断')
+      const panel=new DOMWrapper(tip()!)
+      await trigger.trigger('mouseleave',{relatedTarget:document.body})
+      expect(tip()).not.toBeNull()
+      await panel.trigger('mouseenter')
+      await vi.advanceTimersByTimeAsync(300)
+      expect(tip()?.textContent).toContain(reason)
+      await panel.findAll('button.sample-chip')[1]!.trigger('mouseenter')
+      expect(panel.get('.sample-strip-detail').text()).toContain('第二个样本已记录超时')
+      expect(panel.get('.sample-strip-detail').text()).not.toContain('第一个样本')
+      await panel.trigger('mouseleave',{relatedTarget:document.body})
+      await vi.advanceTimersByTimeAsync(300)
+      expect(tip()).toBeNull()
+      ;(trigger.element as HTMLElement).focus()
+      await flushPromises()
+      await trigger.trigger('keydown',{key:'ArrowDown'})
+      expect(document.activeElement).toBe(tip()?.querySelector('button'))
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))
+      await flushPromises()
+      expect(tip()).toBeNull()
+      expect(document.activeElement).toBe(trigger.element)
+      expect(api.startAttempt).not.toHaveBeenCalled()
+    }finally{vi.useRealTimers();hideChartTip();tipView.unmount()}
+  })
+
   it('reveals a recommended node from another airport in all airports filtered to its region',async()=>{
     const duplicate={...b,profile_id:'sub-a-one',node_key:'other-node',node_identity_key:'other-identity',country_code:'US'}
     const {w,wrapper}=attach([a,aTwo,b,duplicate],['airport-a'])

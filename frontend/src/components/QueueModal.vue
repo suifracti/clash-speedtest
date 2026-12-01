@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ServiceSamplingEvidence from './ServiceSamplingEvidence.vue'
 import {nodeDisplayName} from '../nodePresentation'
 import {computed,ref,watch,nextTick,onMounted,onBeforeUnmount} from 'vue'
 import {api,saveFile} from '../api'
@@ -81,7 +82,7 @@ const antigravitySummary=computed(()=>{
  const processed=rows.filter(q=>['completed','failed','not_executed','cancelled','interrupted'].includes(q.state))
  const confirmed=processed.filter(modelConfirmed).length,refused=processed.filter(q=>q.attempt?.result?.outcome==='region_blocked').length
  const flapping=processed.filter(q=>q.attempt?.result?.outcome==='flapping').length
- return `Antigravity：已处理 ${processed.length}/${rows.length} · 确认模型可用 ${confirmed}${flapping?` · 偶发送中/漂移 ${flapping}`:''} · 地区拒绝 ${refused} · 未确认 ${processed.length-confirmed-refused-flapping}`
+ return `Antigravity：已处理 ${processed.length}/${rows.length} · 确认模型可用 ${confirmed}${flapping?` · 业务结论摇摆 ${flapping}`:''} · 地区拒绝 ${refused} · 未确认 ${processed.length-confirmed-refused-flapping}`
 })
 function resultStatus(q:QueueItem):{label:string;tone:string;notExecuted?:boolean}|null{
  if(q.project==='service'&&['completed','failed'].includes(q.state)){
@@ -89,7 +90,7 @@ function resultStatus(q:QueueItem):{label:string;tone:string;notExecuted?:boolea
   if(!result)return {label:'已结束 · 无结果',tone:''}
   const outcome=result.outcome
   if(isAntigravity(q)&&outcome==='matched')return {label:modelConfirmed(q)?'确认模型可用':'未确认模型可用',tone:modelConfirmed(q)?'good':'warn'}
-  if(isAntigravity(q)&&outcome==='flapping')return {label:'偶发送中 / 漂移',tone:'warn'}
+  if(isAntigravity(q)&&outcome==='flapping')return {label:'业务结论摇摆',tone:'warn'}
   if(isAntigravity(q)&&outcome==='region_blocked')return {label:'地区拒绝',tone:'warn'}
   if((q.serviceId||q.attempt?.service_id)==='cloudflare_challenge'){
    if(outcome==='profiled')return {label:'未触发 CF 盾',tone:'good'}
@@ -138,8 +139,9 @@ function servicePhaseNote(q:QueueItem){
  const duration=Number(ms)
  if(!Number.isFinite(duration)||duration<0||!isAntigravity(q)&&Number(written)!==0)return ''
  if(isAntigravity(q)){
-  const pending=Number(d.proxy_connect_pending||0),finished=Number(d.proxy_connect_attempts||0)-pending
-  return `代理建连累计约 ${(duration/1000).toFixed(2)} 秒 · ${d.proxy_connect_attempts===undefined?'次数未记录':`已结束 ${finished} 次${pending?` · 另 ${pending} 次未结束`:''}`} · ${d.exit_observation?'含 Cloudflare 出口观察与 Google 请求':'各请求累计，非单次 Google 耗时'}`
+  const attempts=Number(d.proxy_connect_attempts),pending=Number(d.proxy_connect_pending||0)
+  const count=Number.isSafeInteger(attempts)&&attempts>=0?`共 ${attempts} 次建连`:'建连次数未记录'
+  return `代理建连累计 ${(duration/1000).toFixed(2)} 秒（${count}，${d.exit_observation?'含 CF 观察与 Google 请求':'各请求累计'}）${pending>0?` · ${pending} 次尚未结束`:''}`
  }
  return `代理建连累计约 ${(duration/1000).toFixed(2)} 秒 · 未记录完整 HTTP 请求写出，服务结论未确认`
 }
@@ -158,9 +160,6 @@ function antigravityEvidenceLine(q:QueueItem){
  if(d.checked_model)parts.push(`模型 ${d.checked_model}${d.models_listed?`（可选 ${d.models_listed}/${d.all_models_count||d.models_listed}）`:''}`)
  if(d.reply_preview)parts.push(`实测回答“${d.reply_preview}”`)
  if(d.google_ttfb_ms)parts.push(`Google 响应 ${d.google_ttfb_ms}ms`)
- if(d.google_region)parts.push(`Google 判定 ${d.google_region}`)
- if(d.country_code)parts.push(`CF 观察 ${d.country_code}${d.cloudflare_colo?` (${d.cloudflare_colo})`:''}${d.ip?` ${d.ip}`:''}`)
- if(Number(d.sample_planned)>1)parts.push(`抽样 ${d.sample_success||0}/${d.sample_total||d.sample_planned}${d.blocked_ips?` · 受阻出口 ${d.blocked_ips}`:d.ip_drift_detected==='true'?' · 存在出口漂移':''}`)
  let path:{interface?:string;socket_bind_verified?:boolean}={};try{path=JSON.parse(String(d.network_path||'{}'))}catch{}
  if(path.socket_bind_verified&&path.interface)parts.push(`${path.interface} 绕过 TUN`)
  return parts.join(' · ')
@@ -171,7 +170,7 @@ function antigravityDetails(q:QueueItem){
  const phases:Record<string,string>={proxy_connect:'节点代理建连',tls_handshake:'目标 TLS 握手',request_write:'请求写出',response_headers:'等待响应头',response_read:'读取响应体'}
  let path:{address_family?:string;interface?:string}={};try{path=JSON.parse(String(d.network_path||'{}'))}catch{}
  const latencyRange=d.google_min_ttfb_ms&&d.google_max_ttfb_ms?`（区间 ${d.google_min_ttfb_ms}–${d.google_max_ttfb_ms} ms）`:''
- return [`${d.antigravity_progress||'模型进度未记录'}${d.checked_model?` · 模型：${d.checked_model}`:''}`,...(d.reply_preview?[`模型实测回答：“${d.reply_preview}”`]:[]),...(d.google_ttfb_ms?[`Google API 响应：${d.google_ttfb_ms} ms${latencyRange}`]:[]),...(d.blocked_ips?[`受阻出口 IP：${d.blocked_ips}${d.blocked_regions?`（${d.blocked_regions}）`:''}`]:[]),...(d.models_listed?[`可选轻量模型：${d.models_listed} / 总模型 ${d.all_models_count||d.models_listed}`]:[]),...(d.available_flash_models?[`候选 Flash 模型：${d.available_flash_models}`]:[]),...(d.all_model_ids?[`账号返回全部模型：${d.all_model_ids}`]:[]),`Google 内部地区判定：${d.google_region||'未返回'}`,`账号／模型阶段：${steps[r.failure_phase||'']||r.failure_phase||'已结束'}`,`HTTP 状态：${r.http_status??'未收到'}`,`请求失败阶段：${phases[String(d.request_failure_phase)]||d.request_failure_phase||'未记录'}`,`超时来源：${d.timeout_origin==='checker_deadline'?'检查总时限':d.timeout_origin==='transport'?'传输超时':'未记录'}`,`HTTP 请求写出累计：${d.http_requests_written??'未记录'}（含出口观察）`,`地址族：${path.address_family||'未记录'} · 网卡：${path.interface||'未记录'}`,`Cloudflare 独立出口观察：${d.country_code?`${d.country_code}${d.cloudflare_colo?` (${d.cloudflare_colo})`:''}${d.ip?` · ${d.ip}`:''}（不代表 Google 出口）`:d.exit_observation_state||'未记录'}`]
+ return [`${d.antigravity_progress||'模型进度未记录'}${d.checked_model?` · 模型：${d.checked_model}`:''}`,...(d.reply_preview?[`模型实测回答：“${d.reply_preview}”`]:[]),...(d.google_ttfb_ms?[`Google API 响应：${d.google_ttfb_ms} ms${latencyRange}`]:[]),...(d.blocked_ips?[`地区受限样本的 CF 观察 IP（不代表 Google）：${d.blocked_ips}`]:[]),...(d.models_listed?[`可选轻量模型：${d.models_listed} / 总模型 ${d.all_models_count||d.models_listed}`]:[]),...(d.available_flash_models?[`候选 Flash 模型：${d.available_flash_models}`]:[]),...(d.all_model_ids?[`账号返回全部模型：${d.all_model_ids}`]:[]),`Google 内部地区判定：${d.google_region||'未返回'}`,`账号／模型阶段：${steps[r.failure_phase||'']||r.failure_phase||'已结束'}`,`HTTP 状态：${r.http_status??'未收到'}`,`请求失败阶段：${phases[String(d.request_failure_phase)]||d.request_failure_phase||'未记录'}`,`超时来源：${d.timeout_origin==='checker_deadline'?'检查总时限':d.timeout_origin==='transport'?'传输超时':'未记录'}`,`HTTP 请求写出累计：${d.http_requests_written??'未记录'}（含出口观察）`,`地址族：${path.address_family||'未记录'} · 网卡：${path.interface||'未记录'}`,`Cloudflare 独立出口观察：${d.country_code?`${d.country_code}${d.cloudflare_colo?` (${d.cloudflare_colo})`:''}${d.ip?` · ${d.ip}`:''}（不代表 Google 出口）`:d.exit_observation_state||'未记录'}`]
 }
 // 执行与保存是两个独立属性：先看有没有跑完，再看结果有没有落库。
 function latencyItem(q:QueueItem){return q.project==='latency'?batchItems.value.get(q.itemId||''):undefined}
@@ -504,7 +503,7 @@ async function retry(q:QueueItem){retrying.value=q.id;try{if(q.batchId&&q.itemId
     <div v-if="w.queue.value.length" class="queue-list-tools"><div class="queue-views" role="group" aria-label="检测项目范围"><button :aria-pressed="queueView==='focus'&&queueFilter==='all'&&!reasonFilter" @click="reasonFilter=null;queueFilter='all';queueView='focus'">进行中与需留意 <span>{{attentionQueue.length}}</span></button><button :aria-pressed="queueView==='all'&&queueFilter==='all'&&!reasonFilter" @click="reasonFilter=null;queueFilter='all';queueView='all'">全部项目 <span>{{w.queue.value.length}}</span></button></div><small>{{reasonFilter?`已按原因筛选：${failureSummary.groups.find(g=>g.category===reasonFilter)?.label||''}`:'点击上方状态或异常原因可直接筛选明细'}}<button v-if="reasonFilter" type="button" class="text-button small queue-clear-reason" @click="reasonFilter=null">清除筛选</button></small></div>
     <div v-if="visibleQueue.length" class="cst-queue-cols" aria-hidden="true"><span>节点与项目</span><span>执行</span><span>检测结果</span><span>保存</span></div>
     <div v-for="q in visibleQueue" :key="q.id" class="queue-row cst-queue-row">
-      <div class="cst-queue-node"><strong>{{nodeDisplayName(q.node)}}</strong><small>{{cleanProfileName(q.node.profile_name)}} · {{queueProjectLabel(q)}}<template v-if="q.serviceId"> · {{w.catalog.value.find(s=>s.service_id===q.serviceId)?.name||q.serviceId}}</template></small><p v-if="errorText(q)" class="bad small" :title="errorText(q)">{{queueErrorLabel(q)}}</p><p v-if="antigravityEvidenceLine(q)" class="muted small">{{antigravityEvidenceLine(q)}}</p><p v-if="servicePhaseNote(q)" class="muted small">{{servicePhaseNote(q)}}</p><details v-if="antigravityDetails(q).length" class="small muted"><summary>执行详情</summary><p v-for="detail in antigravityDetails(q)" :key="detail">{{detail}}</p></details></div>
+      <div class="cst-queue-node"><strong>{{nodeDisplayName(q.node)}}</strong><small>{{cleanProfileName(q.node.profile_name)}} · {{queueProjectLabel(q)}}<template v-if="q.serviceId"> · {{w.catalog.value.find(s=>s.service_id===q.serviceId)?.name||q.serviceId}}</template></small><p v-if="errorText(q)" class="bad small" :title="errorText(q)">{{queueErrorLabel(q)}}</p><p v-if="antigravityEvidenceLine(q)" class="muted small">{{antigravityEvidenceLine(q)}}</p><p v-if="servicePhaseNote(q)" class="muted small">{{servicePhaseNote(q)}}</p><ServiceSamplingEvidence v-if="q.project==='service'&&q.attempt?.result" :attempt="q.attempt" :service-id="q.serviceId"/><details v-if="antigravityDetails(q).length" class="small muted"><summary>执行详情</summary><p v-for="detail in antigravityDetails(q)" :key="detail">{{detail}}</p></details></div>
       <span class="cst-queue-exec" :class="{warn:unknownStart(q)}"><i class="cst-queue-dot" :class="unknownStart(q)?'warn':['queued'].includes(q.state)?'empty':['running','cancelling'].includes(q.state)?'running':'done'"/>{{unknownStart(q)?'启动未知':stateLabel(q.state)}}</span>
       <div class="queue-state"><span v-if="resultStatus(q)&&!unknownStart(q)" class="badge" :class="resultStatus(q)!.tone">{{resultStatus(q)!.label}}</span><span v-else-if="!unknownStart(q)&&!['queued','running','cancelling'].includes(q.state)" class="badge" :class="q.state==='completed'?'good':q.state==='failed'?'bad':''">{{stateLabel(q.state)}}</span><span v-else class="cst-queue-pending">{{unknownStart(q)?'待确认':'等待结果'}}</span></div>
       <div class="cst-queue-save" :class="saveState(q).tone"><span>{{saveState(q).label}}</span><small v-if="saveFailed(q)&&persistenceError(q)" class="queue-save-error">{{persistenceError(q)}}</small><button v-if="saveFailed(q)&&retryable(q)" class="text-button" :disabled="retrying===q.id" @click="retry(q)">重试保存</button><small v-else-if="saveFailed(q)&&!retryable(q)" class="muted">原结果无法恢复</small></div>

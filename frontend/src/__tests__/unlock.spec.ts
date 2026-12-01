@@ -68,7 +68,7 @@ it('skips only excluded regions when a service uses an exclusion list',()=>{
  expect(unlockResult(agOk).reason).toContain('回答“READY”')
  expect(unlockResult(agOk).reason).toContain('Google 判定 JP')
  const agCn={...attempt('region_blocked'),service_id:'antigravity',result:{...attempt('region_blocked').result!,outcome:'region_blocked',details:{google_region:'CN',country_code:'JP'}}} as Attempt
- expect(unlockResult(agCn)).toMatchObject({state:'unavailable',tone:'warn',label:'出口送中（CN）'})
+ expect(unlockResult(agCn)).toMatchObject({state:'unavailable',tone:'warn',label:'Google 判定送中（CN）'})
  const agBlocked={...attempt('region_blocked'),service_id:'antigravity'} as Attempt
  expect(unlockResult(agBlocked)).toMatchObject({state:'unavailable',tone:'warn',label:'地区不支持'})
  const cfClean={...attempt('profiled'),service_id:'cloudflare_challenge',result:{...attempt('profiled').result!,outcome:'profiled',details:{cf_challenge_detail:'ChatGPT: 直通(200) · Grok: 直通(200) · Claude: 直通(200)'}}} as Attempt

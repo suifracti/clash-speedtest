@@ -36,6 +36,37 @@ it('warns about large Antigravity batches without blocking them and lets users r
  expect(document.body.textContent).toContain('已绑定本地凭据（oauth_creds (已自动刷新)）')
 })
 
+it('synchronizes Antigravity shortcuts with the shared sample count without starting detection',async()=>{
+ w.project.value='service';w.openPlan([node]);w.plan.value!.serviceIds=['antigravity']
+ const ui=attach(TestPlanModal)
+ expect(document.body.textContent).toContain('当前仅单次采样，不会检测偶发送中或出口漂移')
+ button('查漂移 (4次)').click();await flushPromises()
+ expect(w.plan.value?.serviceSamples).toBe(4)
+ expect(button('查漂移 (4次)').getAttribute('aria-pressed')).toBe('true')
+ button('深度查漂移 (8次)').click();await flushPromises()
+ expect(w.plan.value?.serviceSamples).toBe(8)
+ const select=ui.findAllComponents({name:'UiSelect'}).find(x=>x.findAll('option').some(o=>o.text().includes('深度稳定性')))
+ expect(select?.props('modelValue')).toBe(8)
+ select!.vm.$emit('update:modelValue',1);await flushPromises()
+ expect(button('单次验证 (1次)').getAttribute('aria-pressed')).toBe('true')
+ expect(w.plan.value?.serviceSamples).toBe(1)
+ expect(api.startAttempt).not.toHaveBeenCalled()
+})
+
+it('adds Cloudflare trace only to an empty exit plan and changes no other project',async()=>{
+ w.catalog.value=[{service_id:'cloudflare_trace',name:'出口 IP 与 Cloudflare 机房',category:'出口地址与机房',description:'CF',result_kind:'exit_profile',timeout_seconds:10,success_criterion:'返回 IP'}]
+ w.openReputationPlan([node]);w.plan.value!.reputationServiceIds=[]
+ attach(TestPlanModal)
+ button('排查出口漂移（4次采样）').click();await flushPromises()
+ expect(w.plan.value?.reputationServiceIds).toEqual(['cloudflare_trace'])
+ expect(w.plan.value?.serviceSamples).toBe(4)
+ expect(w.plan.value?.projects).toEqual([])
+ w.plan.value!.reputationServiceIds=['exit_ipv4']
+ button('排查出口漂移（4次采样）').click();await flushPromises()
+ expect(w.plan.value?.reputationServiceIds).toEqual(['exit_ipv4'])
+ expect(api.startAttempt).not.toHaveBeenCalled()
+})
+
 it('keeps the configuration dialog open when a node changed after selecting the test scope',async()=>{
   w.project.value='latency';w.openPlan([node]);attach(TestPlanModal)
   vi.mocked(api.airports).mockResolvedValue([airport]);vi.mocked(api.nodes).mockResolvedValue([{...node,config_revision_key:'revision-new'}])
@@ -97,15 +128,15 @@ it('separates Antigravity processing from model confirmation and labels shared t
  expect(document.querySelector('.antigravity-summary')?.textContent).toBe('Antigravity：已处理 5/5 · 确认模型可用 1 · 地区拒绝 1 · 未确认 3')
  const rows=Array.from(document.querySelectorAll('.queue-row')).map(el=>new DOMWrapper(el))
  expect(rows[3].find('.badge').classes()).not.toContain('good')
- expect(rows[1].text()).toContain('代理建连累计约 10.00 秒 · 已结束 2 次')
- expect(rows[1].text()).toContain('含 Cloudflare 出口观察与 Google 请求')
+ expect(rows[1].text()).toContain('代理建连累计 10.00 秒（共 2 次建连，含 CF 观察与 Google 请求）')
  expect(rows[0].find('details').text()).toContain('模型生成')
  expect(rows[0].find('details').text()).toContain('HTTP 状态：400')
  expect(rows[1].find('details').text()).toContain('请求失败阶段：未记录')
  expect(rows[1].find('details').text()).toContain('Cloudflare 独立出口观察：JP（不代表 Google 出口）')
  button('全部项目').click();await flushPromises()
  const allRows=Array.from(document.querySelectorAll('.queue-row')).map(el=>new DOMWrapper(el))
- expect(allRows[0].text()).toContain('模型 gemini-3.8-flash-low（可选 2/5） · 实测回答“READY” · Google 判定 JP · CF 观察 JP (NRT) 203.0.113.8 · WLAN 绕过 TUN')
+ expect(allRows[0].text()).toContain('模型 gemini-3.8-flash-low（可选 2/5） · 实测回答“READY” · WLAN 绕过 TUN')
+ expect(allRows[0].text()).toContain('Google 判定 JP · CF 观察 JP · NRT · 203.0.113.8（不代表 Google）')
  expect(allRows[0].find('details').text()).toContain('模型实测回答：“READY”')
  expect(allRows[0].find('details').text()).toContain('Google 内部地区判定：JP')
  expect(allRows[0].find('details').text()).toContain('可选轻量模型：2 / 总模型 5')
@@ -123,13 +154,31 @@ it('shows Antigravity flapping exit IPs, Google TTFB and inline credential refre
  ]
  vi.mocked(api.discoverToken).mockResolvedValue({has_token:true,source:'oauth_creds (已自动刷新)',preview:'ya29...ok'})
  attach(QueueModal)
- expect(document.querySelector('.antigravity-summary')?.textContent).toBe('Antigravity：已处理 2/2 · 确认模型可用 0 · 偶发送中/漂移 1 · 地区拒绝 0 · 未确认 1')
+ expect(document.querySelector('.antigravity-summary')?.textContent).toBe('Antigravity：已处理 2/2 · 确认模型可用 0 · 业务结论摇摆 1 · 地区拒绝 0 · 未确认 1')
  expect(document.body.textContent).toContain('Google 响应 420ms')
- expect(document.body.textContent).toContain('受阻出口 198.51.100.2')
- expect(document.body.textContent).toContain('偶发送中 / 漂移')
+ expect(document.body.textContent).toContain('地区受限样本的 CF 观察 IP（不代表 Google）：198.51.100.2')
+ expect(document.body.textContent).toContain('业务结论摇摆')
  button('重新检测 / 刷新本地凭据').click();await flushPromises()
  expect(api.discoverToken).toHaveBeenCalledTimes(1)
  expect(document.body.textContent).toContain('已刷新并绑定（oauth_creds (已自动刷新)）')
+})
+
+it('shows completed service samples, unstarted slots and both drift and rejection evidence in the queue',async()=>{
+ const at='2026-11-19T09:00:05Z'
+ const attempt:Attempt={...node,attempt_id:'ag-sampled',request_id:'ag-sampled',service_id:'antigravity',requested_at:at,execution_state:'completed',persistence_state:'saved',rule:{target_url:'https://fixture.invalid'},result:{outcome:'flapping',bytes_read:0,finished_at:at,details:{
+  drift_samples_planned:'4',drift_samples_completed:'2',sample_success:'1',sample_failure:'1',observed_regions:'JP, CN',blocked_regions:'CN',blocked_ips:'198.51.100.2',observed_ips:'198.51.100.1, 198.51.100.2',ip_drift_detected:'true',region_drift_detected:'true',
+  sample_records:JSON.stringify([{index:1,status:'passed',outcome:'matched',google_region:'JP',cf_country:'SG',ip:'198.51.100.1'},{index:2,status:'blocked',outcome:'region_blocked',google_region:'CN',cf_country:'JP',ip:'198.51.100.2',http_status:200}])
+ }}}
+ w.queue.value=[{id:attempt.attempt_id,node,project:'service',serviceId:'antigravity',state:'completed',attempt}]
+ attach(QueueModal)
+ const row=new DOMWrapper(document.querySelector('.queue-row')!)
+ expect(row.text()).toContain('1/4 次通过 · 1 次地区受限 (CN)')
+ expect(row.text()).toContain('CF 观察 2 个出口 IP（IP 漂移）（不代表 Google）')
+ expect(row.findAll('.sample-chip.unstarted')).toHaveLength(2)
+ expect(row.get('.sample-strip-detail').text()).toContain('第 2 / 4 次 · 地区受限')
+ await row.get('button.sample-chip.passed').trigger('click')
+ expect(row.get('.sample-strip-detail').text()).toContain('Google 判定 JP')
+ expect(row.get('.sample-strip-detail').text()).toContain('CF 观察 SG')
 })
 
 function downloadPlan(){const nodes=[node,{...node,node_key:'node-b',node_identity_key:'identity-b',display_name:'Node B'},{...node,node_key:'node-c',node_identity_key:'identity-c',display_name:'Node C'}];w.nodes.value=nodes;w.project.value='download';w.openPlan(nodes);return nodes}

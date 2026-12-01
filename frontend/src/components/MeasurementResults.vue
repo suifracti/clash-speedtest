@@ -2,6 +2,7 @@
 import {unlockResult} from '../unlock'
 import {displayUnlockGroups} from '../unlockGroupStore'
 import UiSelect from './UiSelect.vue'
+import ServiceSamplingEvidence from './ServiceSamplingEvidence.vue'
 import {computed,ref,watch} from 'vue'
 import {bytes,date,downloadTarget,downloadReading,downloadAverageSpeed,downloadPeakSpeed,downloadTone,downloadOutcome,downloadConnectionSeconds,downloadSourceName,outcomeLabel,outcomeTone,stateLabel} from '../domain'
 import {attemptStatus,attemptTone,triggerLabel,downloadConditionLabel} from '../measurementRounds'
@@ -37,7 +38,8 @@ watch(pageCount,count=>page.value=Math.min(page.value,count))
   <component :is="project==='download'?'div':'details'" v-for="group in resultGroups" :key="group.id" :open="group.id!=='legacy'||attempts.length===1" class="unlock-history-group"><summary v-if="group.name">{{group.name}} · {{group.items.length}} 项</summary>
   <details v-for="a in group.items" :key="a.attempt_id" class="measurement-result" :open="project==='download'||attempts.length<=8">
     <summary><strong>{{project==='service'?a.rule.name||a.service_id:'下载测速'}}</strong><span :class="project==='download'?downloadTone(a):unlockResult(a).tone">{{project==='download'?attemptStatus(a,true):unlockResult(a).label}}</span></summary>
-    <p v-if="project==='service'" class="small muted">{{unlockResult(a).reason}} · {{date(a.finished_at||point.time)}}</p>
+    <p v-if="project==='service'" class="small muted"><template v-if="a.result?.outcome!=='flapping'">{{unlockResult(a).reason}} · </template>{{date(a.finished_at||point.time)}}</p>
+    <ServiceSamplingEvidence v-if="project==='service'&&a.result" :attempt="a"/>
     <dl v-if="project==='download'">
       <div><dt>{{downloadReading(a)?.label||'下载速度'}}</dt><dd>{{downloadReading(a)?downloadReading(a)?.value.toFixed(2)+' MiB/s':'—'}}</dd></div>
       <div v-if="downloadPeakSpeed(a)!==null"><dt>峰值速度</dt><dd>{{downloadPeakSpeed(a)?.toFixed(2)+' MiB/s'}}</dd></div>

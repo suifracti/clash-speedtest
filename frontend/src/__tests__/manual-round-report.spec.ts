@@ -46,7 +46,10 @@ afterEach(()=>{wrapper?.unmount();wrapper=undefined;w.dispose();document.body.in
 
 it('summarizes, filters, exports CSV/Clash, and builds a non-auto-start retest draft from MeasurementRoundModal',async()=>{
  const summary:ManualRoundSummary={round_id:'round-unlock-1',started_at:at,state:'finished',node_count:2,latency_count:0,download_count:0,service_count:3,service_ids:['gemini_unlock','ippure_ip_quality']}
- const passedGemini:Attempt={...jpNode,attempt_id:'a1',request_id:'r1',service_id:'gemini_unlock',requested_at:at,finished_at:at,execution_state:'completed',persistence_state:'saved',rule:{service_id:'gemini_unlock',name:'Google Gemini',target_url:'https://gemini.google.com'},result:{outcome:'unlocked',bytes_read:100,finished_at:at}}
+ const passedGemini:Attempt={...jpNode,attempt_id:'a1',request_id:'r1',service_id:'gemini_unlock',requested_at:at,finished_at:at,execution_state:'completed',persistence_state:'saved',rule:{service_id:'gemini_unlock',name:'Google Gemini',target_url:'https://gemini.google.com'},result:{outcome:'unlocked',bytes_read:100,finished_at:at,details:{
+  drift_samples_planned:'2',drift_samples_completed:'2',sample_success:'2',region_drift_detected:'true',observed_regions:'["JP","US"]',
+  sample_records:JSON.stringify([{index:1,outcome:'unlocked',status:'passed',region:'JP'},{index:2,outcome:'unlocked',status:'passed',region:'US'}])
+ }}}
  const failedGemini:Attempt={...sgNode,attempt_id:'a2',request_id:'r2',service_id:'gemini_unlock',requested_at:at,finished_at:at,execution_state:'completed',persistence_state:'saved',rule:{service_id:'gemini_unlock',name:'Google Gemini',target_url:'https://gemini.google.com'},result:{outcome:'timed_out',bytes_read:0,finished_at:at,error_message:'context deadline exceeded'}}
  const failedRep:Attempt={...sgNode,attempt_id:'a3',request_id:'r3',service_id:'ippure_ip_quality',requested_at:at,finished_at:at,execution_state:'completed',persistence_state:'saved',rule:{service_id:'ippure_ip_quality',name:'IPPure 信誉',target_url:'https://ippure.example'},result:{outcome:'timed_out',bytes_read:0,finished_at:at,error_message:'request timeout'}}
  const items:MeasurementRoundItem[]=[
@@ -61,6 +64,12 @@ it('summarizes, filters, exports CSV/Clash, and builds a non-auto-start retest d
 
  // Summary cards and issue cause chip render
  expect(document.querySelectorAll('dialog tbody tr')).toHaveLength(3)
+ const sampled=document.querySelector('dialog .service-sampling-evidence')!
+ expect(sampled.textContent).toContain('实际采样 2/2 次')
+ expect(sampled.textContent).toContain('服务地区：JP, US（地区漂移）')
+ ;(sampled.querySelectorAll('button.sample-chip')[1] as HTMLButtonElement).click()
+ await flushPromises()
+ expect(sampled.querySelector('.sample-strip-detail')?.textContent).toContain('第 2 / 2 次 · 通过')
  const cards=Array.from(document.querySelectorAll('.mr-stat-card'))
  expect(cards.map(c=>c.textContent)).toEqual(expect.arrayContaining(['全部项目3','通过 / 可用1','异常 / 失败2']))
 

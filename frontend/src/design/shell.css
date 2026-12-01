@@ -78,7 +78,8 @@ kbd{font:10px var(--cst-font);padding:1.5px 5px;border:1px solid var(--cst-line-
  .cst-recent-report small{display:none}.cst-recent-report.with-task{padding-left:7px}
  .cst-main .app-error{margin:12px 16px 0}
 }
-@media(max-width:560px){.cst-brand-copy,.cst-utilities span,.cst-theme-cycle span{display:none}}
+@media(max-width:700px){.cst-utilities span,.cst-theme-cycle span{display:none}}
+@media(max-width:560px){.cst-brand-copy{display:none}}
 @media(max-width:435px){
  .cst-masthead{flex-wrap:wrap;gap:0 8px;padding-top:4px}
  .cst-nav{order:3;flex:1 1 100%;justify-content:space-between;min-height:36px}
