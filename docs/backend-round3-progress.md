@@ -1,6 +1,6 @@
 # 第三轮进度
 
-范围与取舍依 [路线](roadmap-round3.md)，技术经验见 [项目记忆](PROJECT_MEMORY.md)。
+范围与取舍依 [路线](roadmap-round3.md)，方向审查与本地执行的职责依 [AGENTS §4](../AGENTS.md)，技术经验见 [项目记忆](PROJECT_MEMORY.md)。
 
 ## 当前状态
 
