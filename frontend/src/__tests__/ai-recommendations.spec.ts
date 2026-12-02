@@ -5,7 +5,7 @@ import {candidateDiff,isRecommendation,recommend} from '../recommendations'
 
 const rules=[
  {service_id:'gemini_unlock',name:'Gemini',category:'AI',result_kind:'unlock'},
- {service_id:'antigravity',name:'Antigravity',category:'AI',result_kind:'account_availability'},
+ {service_id:'antigravity',name:'Antigravity',category:'AI',result_kind:'account_availability',rule_version:7},
  {service_id:'grok_web',name:'Grok',category:'AI',result_kind:'web_access'},
 ] as ServiceRule[]
 const line=(id:string,profile='p'):NodeOption=>({profile_id:profile,node_key:id,node_identity_key:id,config_revision_key:'rev',display_name:id,profile_name:profile,country_code:'JP',country_flag:'',type:'ss'})
@@ -17,6 +17,17 @@ function saved(node:NodeOption,day:number,outcome:string,outcomes:string[]=[],pl
   result:{outcome,finished_at:stamp(day),bytes_read:0,details:planned?{drift_samples_planned:String(planned),drift_samples_completed:String(records.length),sample_success:String(records.filter(s=>s.status==='passed').length),sample_records:JSON.stringify(records)}:{}}}
 }
 const pass=(n:NodeOption,day:number,count:number)=>saved(n,day,'matched',Array<string>(count).fill('matched'))
+function verified(a:Attempt,path:Record<string,unknown>={}):Attempt{
+ const rule={...a.rule,result_kind:'account_availability',success_criterion:'fixture: observe a model answer',
+  timeout_seconds:(a.rule.drift_samples??1)>=4?30:15,redirect_policy:'do_not_follow'}
+ return {...a,rule,result:{...a.result!,details:{...a.result!.details,network_path:JSON.stringify({
+  method:'physical_socket_v1',interface:'Ethernet',dns_mode:'physical_dns',socket_bind_verified:true,
+  dns_bind_verified:true,address_family:'ipv4',address_source:'physical_ipv4_dns',...path,
+ })}}}
+}
+const swing=(n:NodeOption,day:number)=>verified(saved(n,day,'flapping',[
+ ...Array<string>(4).fill('matched'),...Array<string>(4).fill('region_blocked'),
+]))
 function run(rows:[NodeOption,Attempt[]][],service?:string){
  const data:Record<string,QualityEvidence>={}
  for(const [node,services] of rows)data[key(node)]={services,tests:[],downloads:[],monitor:[],since:stamp(1),until:stamp(7),complete:true,
@@ -131,4 +142,96 @@ it('ranks two reproducible passes above three passes interrupted by explicit den
  ]).ai
  expect(picks.map(p=>p.node.node_key)).toEqual(['consistent','mixed'])
  expect(picks[1].basis).toContain('3/5 轮通过 · 2 轮有明确拒绝')
+})
+
+it('keeps an 8-sample business swing visible after a 1/1 pass without changing strict history',()=>{
+ const latest=line('latest'),steady=line('steady')
+ const picks=run([[latest,[verified(pass(latest,5,1)),swing(latest,4)]],[steady,[verified(pass(steady,3,1))]]]).ai
+ expect(picks.map(p=>p.node.node_key)).toEqual(['steady','latest'])
+ expect(picks.every(isRecommendation)).toBe(true)
+ const risky=picks[1]
+ expect(risky.aiEvidence).toMatchObject({passed:1,rejected:0,confirmedRate:1,coverage:1})
+ expect(risky.basis).toContain('同条件 1/1 轮通过')
+ expect(risky.basis).toContain('业务摇摆')
+ expect(risky.basis).toContain('4 次明确拒绝（地区受限）')
+ expect(risky.basis).toContain('拒绝后仅确认 1 次通过')
+ expect(candidateDiff(picks[0],risky,'ai')).toContain('最近明确拒绝后的通过证据不足')
+ expect(risky.at).toBe(stamp(5))
+})
+
+it.each(['path','missing path','unknown path','unverified path','rule version','rule criterion','missing criterion',
+ 'old rule on both','account','node key','identity','missing identity','revision','timeout','quota','HTTP 429','legacy summary'] as const)(
+ 'does not add cross-sample rejection risk for %s',control=>{
+  const a=line('newer'),b=line('older'),recent=verified(pass(a,5,1)),comparison=verified(pass(b,3,1))
+  let earlier=swing(a,4)
+  switch(control){
+   case 'path':earlier=verified(earlier,{address_family:'ipv6'});break
+   case 'missing path':delete earlier.result!.details!.network_path;delete recent.result!.details!.network_path;break
+   case 'unknown path':earlier=verified(earlier,{address_source:'unknown'});recent.result!.details!.network_path=earlier.result!.details!.network_path;break
+   case 'unverified path':earlier=verified(earlier,{socket_bind_verified:false});recent.result!.details!.network_path=earlier.result!.details!.network_path;break
+   case 'rule version':earlier.rule.rule_version=6;break
+   case 'old rule on both':earlier.rule.rule_version=6;recent.rule.rule_version=6;break
+   case 'rule criterion':earlier.rule.success_criterion='different criterion';break
+   case 'missing criterion':delete earlier.rule.success_criterion;delete recent.rule.success_criterion;break
+   case 'account':earlier.profile_id='different';break
+   case 'node key':earlier.node_key='different';break
+   case 'identity':earlier.node_identity_key='different';break
+   case 'missing identity':earlier.node_identity_key='';break
+   case 'revision':earlier.config_revision_key='different';break
+   case 'timeout':earlier=verified(saved(a,4,'unknown',['matched','timed_out','timed_out','timed_out']));break
+   case 'quota':earlier=verified(saved(a,4,'rate_limited',['matched','rate_limited'],4));break
+   case 'HTTP 429':earlier=verified(saved(a,4,'unknown',['matched','http_rejected'],4))
+    earlier.result!.details!.sample_records=JSON.stringify([{index:1,outcome:'matched',status:'passed'},
+     {index:2,outcome:'http_rejected',status:'blocked',http_status:429}]);break
+   case 'legacy summary':earlier=verified(saved(a,4,'flapping',['matched','timed_out']));
+    delete earlier.result!.details!.sample_records;earlier.result!.details!.sample_failure='1';break
+  }
+  const picks=run([[a,[recent,earlier]],[b,[comparison]]]).ai
+  expect(picks.map(p=>p.node.node_key)).toEqual(['newer','older'])
+  expect(picks[0].basis).not.toContain('拒绝后')
+ })
+
+it('improves ranking with repeat passes after the last documented refusal without clearing it',()=>{
+ const recovered=line('recovered'),pending=line('pending'),steady=line('steady')
+ const recoveredHistory=[verified(pass(recovered,6,1)),swing(recovered,2),verified(pass(recovered,4,4))]
+ const pendingHistory=[verified(pass(pending,7,1)),swing(pending,5),verified(pass(pending,3,4))]
+ const picks=run([[pending,pendingHistory],[recovered,recoveredHistory]]).ai
+ expect(picks.map(p=>p.node.node_key)).toEqual(['recovered','pending'])
+ expect(picks[0].aiEvidence).toMatchObject({passed:1,rejected:0})
+ expect(picks[0].basis).toContain('业务摇摆')
+ expect(picks[0].basis).toContain('拒绝后已确认 5 次通过')
+ expect(picks[0].basis).toContain('保留历史风险')
+ expect(picks[1].basis).toContain('拒绝后仅确认 1 次通过')
+ const withSteady=run([[recovered,recoveredHistory],[steady,[verified(pass(steady,3,1))]]]).ai
+ expect(withSteady.map(p=>p.node.node_key)).toEqual(['steady','recovered'])
+})
+
+it('accepts fully verified literal-IP paths and independent newer real 1/1 summaries',()=>{
+ const n=line('literal')
+ const literal={dns_mode:'node_literal_no_dns',address_source:'literal_ip',dns_bind_verified:false}
+ const refusal=verified(saved(n,2,'region_blocked',Array<string>(8).fill('region_blocked')),literal)
+ const single=(day:number)=>{
+  const a=verified(pass(n,day,1),literal)
+  a.result!.details={network_path:a.result!.details!.network_path,execution_status:'executed',
+   sample_semantics_version:'2',sample_planned:'1',sample_total:'1',sample_success:'1',sample_completion:'complete'}
+  return a
+ }
+ const sample=single(5)
+ const [pending]=run([[n,[refusal,sample,sample]]]).ai
+ expect(pending.basis).toContain('8 次明确拒绝（地区受限）')
+ expect(pending.basis).not.toContain('业务摇摆')
+ expect(pending.basis).toContain('拒绝后仅确认 1 次通过')
+ const [improved]=run([[n,[refusal,single(4),sample]]]).ai
+ expect(improved.aiEvidence).toMatchObject({passed:2,rejected:0})
+ expect(improved.basis).toContain('拒绝后已确认 2 次通过，保留历史风险')
+})
+
+it('still applies cross-sample risk when choosing between same-airport and independent backups',()=>{
+ const first=line('first'),steady=line('steady'),risky=line('risky','p2')
+ const picks=run([
+  [first,[verified(pass(first,5,4))]],
+  [risky,[verified(pass(risky,6,1)),swing(risky,4)]],
+  [steady,[verified(pass(steady,3,1))]],
+ ]).ai
+ expect(picks.map(p=>p.node.node_key)).toEqual(['first','steady'])
 })

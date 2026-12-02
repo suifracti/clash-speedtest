@@ -5,7 +5,7 @@ import {nodeRegion,nodeRegionLabel} from './nodePresentation'
 import {downloadGroup,serviceComparisonGroup,serviceIsProfile,servicePassed} from './sharedResults'
 import {unlockResult} from './unlock'
 import {exitLanding,type ReputationSourceItem} from './exitLanding'
-import {aiHistory,aiRound,type AiEvidence} from './aiRecommendationEvidence'
+import {aiHistory,aiRound,antigravityRecentRisk,type AiEvidence} from './aiRecommendationEvidence'
 export const purposes=[{id:'streaming',name:'流媒体与解锁'},{id:'ai',name:'AI'},{id:'download',name:'下载'},{id:'daily',name:'日常'}] as const
 export type Purpose=typeof purposes[number]['id']
 export type ServicePurpose=Extract<Purpose,'ai'|'streaming'>
@@ -182,7 +182,9 @@ export function candidateDiff(first:Candidate,second:Candidate,purpose:Purpose){
  if(purpose==='ai' && first.aiEvidence && second.aiEvidence){
   const a=first.aiEvidence,b=second.aiEvidence
   const reasons:string[]=[]
-  if(a.confirmedRate>b.confirmedRate)reasons.push('次选有较高比例的明确拒绝轮次')
+  if((a.recentRisk?.rank??0)<(b.recentRisk?.rank??0))reasons.push(b.recentRisk?.rank===2?
+   '次选最近明确拒绝后的通过证据不足':'次选近期有明确拒绝，虽有重复通过仍保留历史风险')
+  else if(a.confirmedRate>b.confirmedRate)reasons.push('次选有较高比例的明确拒绝轮次')
   else if(a.coverage>b.coverage)reasons.push('次选有较高比例的未确认轮次')
   else if(a.samples>b.samples)reasons.push('次选本轮确认的采样较少')
   else if(a.detailed&&!b.detailed)reasons.push('次选仅有汇总记录')
@@ -261,7 +263,8 @@ function aiRegionalPicks(list:Candidate[]){
  }
  const compareEvidence=(a:Candidate,b:Candidate)=>{
   const x=a.aiEvidence!,y=b.aiEvidence!
-  return y.confirmedRate-x.confirmedRate || y.coverage-x.coverage || y.samples-x.samples || Number(y.detailed)-Number(x.detailed) ||
+  return (x.recentRisk?.rank??0)-(y.recentRisk?.rank??0) ||
+   y.confirmedRate-x.confirmedRate || y.coverage-x.coverage || y.samples-x.samples || Number(y.detailed)-Number(x.detailed) ||
    Number(x.regionDrift)-Number(y.regionDrift) || Number(x.ipDrift)-Number(y.ipDrift) ||
    Number(y.repeatedRegion)-Number(x.repeatedRegion) || Number(y.repeatedIP)-Number(x.repeatedIP) || y.passed-x.passed
  }
@@ -296,7 +299,8 @@ function aiCandidate(node:NodeOption,saved:Attempt[],rule:ServiceRule,region:str
  const scoped=pool.filter(a=>sameScope(a,recent) && !!attemptObservedAt(a))
  const comparable=scoped.filter(a=>conditionFor(a)===condition)
  const latest=aiRound(recent,rule)
- const evidence=aiHistory(comparable.map(a=>a===recent?latest:aiRound(a,rule)),latest,rule)
+ const risk=current.length?antigravityRecentRisk(recent,current,rule):undefined
+ const evidence=aiHistory(comparable.map(a=>a===recent?latest:aiRound(a,rule)),latest,rule,risk)
  const otherConditions=scoped.length-comparable.length
  const basis=evidence.basis+(otherConditions?` · 另有 ${otherConditions} 轮检测条件不同`:'')
  return {...provenance(node,[{record:recent,at,serviceId:rule.service_id}]),node,region,condition,at,

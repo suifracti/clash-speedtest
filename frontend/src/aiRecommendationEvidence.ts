@@ -1,4 +1,5 @@
-import {outcomeLabel, type Attempt, type ServiceRule} from './domain'
+import {date, outcomeLabel, type Attempt, type ServiceRule} from './domain'
+import {attemptObservedAt} from './nodeQuality'
 import {serviceAvailability, servicePassed} from './sharedResults'
 import {serviceDriftSummary, serviceSampleConclusion} from './serviceDrift'
 
@@ -88,7 +89,95 @@ export function aiRound(a:Attempt, rule:ServiceRule):AiRound {
   regionDrift:ag && summary?.regionDrift==='true',ipDrift:ag && summary?.ipDrift==='true'}
 }
 
-export function aiHistory(rounds:AiRound[], latest:AiRound, rule:ServiceRule){
+const known=(v:unknown):v is string=>typeof v==='string' && !!v.trim() && !/^(unknown|unverified|unobserved|legacy)$/i.test(v.trim())
+
+function crossSampleCondition(a:Attempt, rule:ServiceRule){
+ const r:Attempt['rule']&{redirect_policy?:string;maximum_body_bytes?:number;accept?:string;api_version_header?:string;region?:string}=a.rule
+ const {rule_version:currentVersion}=rule as ServiceRule&{rule_version?:number}
+ const version=r.rule_version
+ if(r.service_id!==rule.service_id || version===undefined || !Number.isInteger(version) || version<1 ||
+    (currentVersion!==undefined && version!==currentVersion) ||
+    !known(r.method) || !known(r.target_url) || !known(r.success_criterion) || r.result_kind!==rule.result_kind)return
+ const raw=a.result?.network_path??a.result?.details?.network_path
+ let path:unknown
+ try{path=typeof raw==='string'?JSON.parse(raw):raw}catch{return}
+ if(!path || typeof path!=='object' || Array.isArray(path))return
+ const p=path as Record<string,unknown>
+ const literal=p.dns_mode==='node_literal_no_dns' && p.address_source==='literal_ip'
+ if(!known(p.method) || !known(p.interface) || !known(p.dns_mode) || !known(p.address_source) ||
+    !known(p.address_family) || !/^ipv[46]$/i.test(p.address_family) || p.socket_bind_verified!==true ||
+    (literal?p.dns_bind_verified!==false:p.dns_bind_verified!==true))return
+ // Match frozen business semantics and observed routing, not the sampling plan.
+ // The workbench scales the round timeout with the sample count.
+ return JSON.stringify([r.service_id,r.rule_version,r.method,r.target_url,r.success_criterion,r.result_kind,
+  r.redirect_policy,r.maximum_body_bytes,r.accept,r.api_version_header,r.region,
+  p.method,p.interface,p.interface_index,p.dns_mode,p.address_family.toLowerCase(),p.address_source])
+}
+
+function documentedRefusal(a:Attempt){
+ const result=a.result
+ if(!result || unmeasured.has(a.execution_state) || unmeasured.has(result.outcome) || result.details?.execution_status==='not_executed')return
+ const summary=serviceDriftSummary(a), details=result.details
+ const namedRefusal=(outcome:string)=>refusals.has(outcome)||outcome==='originals_only'
+ const businessStatus=(status?:number)=>status!==429 && status!==401
+ if(details?.sample_records!==undefined){
+  const records=summary?.records||[]
+  const rejected=records.filter(s=>s.status==='blocked' && businessStatus(s.http_status) && (namedRefusal(s.outcome) ||
+   s.outcome==='http_rejected' && s.http_status!==undefined && s.http_status>=400 && s.http_status<500 ||
+   s.outcome==='criteria_mismatch' && s.http_status!==undefined))
+  if(rejected.length){
+   const passed=records.filter(s=>s.status==='passed' && s.outcome==='matched').length
+   const reasons=[...new Set(rejected.map(serviceSampleConclusion))].join('、')
+   return {swing:passed>0,detail:`${rejected.length} 次明确拒绝（${reasons}）`}
+  }
+  return
+ }
+ // Do not infer denial from legacy failure totals or from a flapping flag alone.
+ const explicitAggregate=details?.sample_semantics_version==='2' && Number(details.sample_failure)>0 &&
+  summary?.observedOutcomes.some(namedRefusal)
+ if(explicitAggregate || businessStatus(result.http_status) && (namedRefusal(result.outcome) ||
+    ['http_rejected','criteria_mismatch'].includes(result.outcome) && serviceAvailability(a)===0)){
+  return {swing:!!explicitAggregate && !!summary?.observedOutcomes.includes('matched'),
+   detail:explicitAggregate?summary!.observedOutcomes.filter(namedRefusal).map(outcomeLabel).join('、'):outcomeLabel(result.outcome)}
+ }
+}
+
+interface RecentRisk {rank:1|2;label:string}
+
+// This is a separate signal on the already loaded recent history. Do not widen
+// the strict same-condition history, or borrow observations from an old scope.
+export function antigravityRecentRisk(latest:Attempt, current:Attempt[], rule:ServiceRule):RecentRisk|undefined{
+ if(rule.service_id!=='antigravity' || ![latest.profile_id,latest.node_key,latest.node_identity_key,latest.config_revision_key].every(known))return
+ const condition=crossSampleCondition(latest,rule)
+ if(!condition)return
+ const rows=[...new Map(current.map(a=>[a.attempt_id,a])).values()].flatMap(a=>{
+  const at=attemptObservedAt(a)
+  return at && crossSampleCondition(a,rule)===condition ? [{a,at,time:Date.parse(at)}] : []
+ })
+ const rejected=rows.flatMap(row=>{
+  const refusal=documentedRefusal(row.a)
+  return refusal?[{...row,...refusal}]:[]
+ })
+ if(!rejected.length)return
+ const last=rejected.reduce((a,b)=>b.time>a.time?b:a)
+ const swings=rejected.filter(row=>row.swing).length
+ let passesAfter=0
+ for(const {a,time} of rows){
+  if(time<=last.time)continue
+  const round=aiRound(a,rule)
+  // Modern explicit 1/1 checks have a single-result summary, not sample_records.
+  const d=a.result?.details
+  const single=round.samples===1 && d?.sample_semantics_version==='2' && d.sample_completion==='complete'
+  if(round.verdict==='pass' && (round.detailed || single))passesAfter+=round.samples
+ }
+ // One new pass keeps eligibility, but two actual observations are the minimum for repeated evidence.
+ const repeated=passesAfter>=2
+ const outcome=repeated?`拒绝后已确认 ${passesAfter} 次通过，保留历史风险`:
+  passesAfter?`拒绝后仅确认 ${passesAfter} 次通过，风险待复核`:'拒绝后尚无可核实的通过，风险待复核'
+ return {rank:repeated?1:2,label:`近期同规则、同实际路径有 ${rejected.length} 轮明确拒绝${swings?`（${swings} 轮业务摇摆）`:''}，最近 ${date(last.at)}（${last.detail}） · ${outcome}`}
+}
+
+export function aiHistory(rounds:AiRound[], latest:AiRound, rule:ServiceRule, recentRisk?:RecentRisk){
  const passed=rounds.filter(r=>r.verdict==='pass').length
  const rejected=rounds.filter(r=>r.verdict==='rejected').length
  const unknown=rounds.filter(r=>r.verdict==='unconfirmed').length
@@ -107,6 +196,7 @@ export function aiHistory(rounds:AiRound[], latest:AiRound, rule:ServiceRule){
  }
  const skipped=rounds.length-passed-rejected-unknown
  if(skipped)summary.push(`${skipped} 轮未取得业务结论`)
+ if(recentRisk)summary.push(recentRisk.label)
  if(rule.service_id==='antigravity'){
   summary.push(google.length?`Google 地区 ${google.join('、')}${regionDrift?'（漂移）':''}`:regionDrift?'Google 地区漂移':'Google 地区待确认')
   const cf=ipDrift?'CF 观察到出口 IP 漂移':ips.size?'CF 观察到 1 个出口 IP':'CF 出口 IP 待确认'
@@ -115,6 +205,6 @@ export function aiHistory(rounds:AiRound[], latest:AiRound, rule:ServiceRule){
  // Fractions describe comparable rounds. Timeouts and quotas reduce coverage,
  // never the fraction of business verdicts that explicitly passed.
  return {passed,rejected,unknown,confirmedRate:passed/Math.max(1,passed+rejected),coverage:(passed+rejected)/Math.max(1,passed+rejected+unknown),
-  samples:latest.samples,detailed:latest.detailed,latestIPs:latest.ips,regionDrift,ipDrift,repeatedRegion,repeatedIP,basis:summary.join(' · ')}
+  samples:latest.samples,detailed:latest.detailed,latestIPs:latest.ips,regionDrift,ipDrift,repeatedRegion,repeatedIP,recentRisk,basis:summary.join(' · ')}
 }
 export type AiEvidence=ReturnType<typeof aiHistory>
