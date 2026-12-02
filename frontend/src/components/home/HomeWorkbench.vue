@@ -34,6 +34,7 @@ import {unlockGroupDetailFor} from '../../unlock'
 import {displayUnlockGroups} from '../../unlockGroupStore'
 const w=useWorkspace(),m=inject(homeModelKey)!
 const readingHintId=useId()
+const {rendered,before,after,start:windowStart,container:rowScroller}=m.rowWindow
 const exitMode=ref(false),serviceView=ref('nodes')
 // A row removed by filtering or pagination doesn't necessarily receive mouseleave.
 onUpdated(dismissDetachedUnlockChartTip)
@@ -49,19 +50,26 @@ const dominantClashName=computed(()=>{const usage=dominantClashUsage.value;if(!u
 const dominantClashChains=computed(()=>dominantClashUsage.value?.chains.join(' → ')||'')
 const clashUsingSet=computed(()=>new Set(clashUsage.value.map(usage=>usage.name)))
 function isClashUsing(n:NodeOption){return clashUsingSet.value.has(n.display_name)}
-async function refreshClashUsage(){try{clashUsage.value=await api.clashUsage()}catch{clashUsage.value=[]}}
-let clashUsageTimer:number|undefined
+let clashUsageTimer:number|undefined,clashUsageRead:Promise<void>|undefined,clashReadAt:number|undefined
+function refreshClashUsage(){
+ if(!clashUsageRead){
+  clashUsageRead=Promise.resolve().then(()=>api.clashUsage()).then(usage=>{clashUsage.value=usage;clashReadAt=Date.now()})
+    .catch(()=>{clashUsage.value=[]}).finally(()=>{clashUsageRead=undefined})
+ }
+ return clashUsageRead
+}
 function startClashUsagePolling(){
- if(clashUsageTimer!==undefined)window.clearInterval(clashUsageTimer)
- if(document.visibilityState!=='visible')return
- void refreshClashUsage()
- clashUsageTimer=window.setInterval(()=>{if(document.visibilityState==='visible')void refreshClashUsage()},30_000)
+ if(clashUsageTimer!==undefined){window.clearInterval(clashUsageTimer);clashUsageTimer=undefined}
+ if(document.visibilityState!=='visible'||w.page.value!=='home')return
+ if(clashReadAt===undefined||Date.now()-clashReadAt>=30_000)void refreshClashUsage()
+ clashUsageTimer=window.setInterval(()=>{if(document.visibilityState==='visible'&&w.page.value==='home')void refreshClashUsage()},30_000)
 }
 function onClashVisibilityChange(){
  if(document.visibilityState==='visible')startClashUsagePolling()
  else if(clashUsageTimer!==undefined){window.clearInterval(clashUsageTimer);clashUsageTimer=undefined}
 }
 onMounted(()=>{document.addEventListener('visibilitychange',onClashVisibilityChange);startClashUsagePolling()})
+watch(w.page,startClashUsagePolling)
 onBeforeUnmount(()=>{document.removeEventListener('visibilitychange',onClashVisibilityChange);if(clashUsageTimer!==undefined)window.clearInterval(clashUsageTimer)})
 const matrixMode=computed(()=>!exitMode.value&&w.project.value==='service'&&serviceView.value==='services')
 const showVerdict=computed(()=>!exitMode.value&&['combined','latency'].includes(w.project.value))
@@ -70,7 +78,7 @@ const showSites=computed(()=>!exitMode.value&&w.project.value==='latency')
 const showDownload=computed(()=>!exitMode.value&&['combined','download'].includes(w.project.value))
 const showServiceGroups=computed(()=>!exitMode.value&&w.project.value==='service'&&!matrixMode.value)
 const chosen=m.chosen
-const exitRows=computed(()=>(overviewMode.value||exitMode.value||showVerdict.value||showServiceGroups.value)?Object.fromEntries(m.pageNodes.value.map(n=>{
+const exitRows=computed(()=>(overviewMode.value||exitMode.value||showVerdict.value||showServiceGroups.value)?Object.fromEntries(rendered.value.map(n=>{
  const landing=exitLanding(n,[...(m.qualityData.value[key(n)]?.services||[]),...(w.services.value[key(n)]||[])])
  const entry=w.entryFor(n),kind=routeKind(entryCountry(entry),landing.consensusRegion,isAnycast(entry),w.localPosition.value?.country_code)
  // 出口没测过时线路是按节点名称推的，标签置灰并在悬停里说明，别让人当成实测结论。
@@ -80,7 +88,7 @@ const exitRows=computed(()=>(overviewMode.value||exitMode.value||showVerdict.val
 function selectInspectorProject(id:Project|'exit'){if(id==='exit')selectExit();else{exitMode.value=false;w.project.value=id}}
 function selectExit(){exitMode.value=true;m.headerSort.value='';m.qualityGate.value='all';m.qualitySort.value='existing';if(['latency','download','service'].includes(w.sort.value))w.sort.value='region'}
 // 出口表只读缓存；真要解析要按“解析入口”或跑一次出口检测。
-watch([exitMode,()=>m.pageNodes.value],()=>{if(exitMode.value)void w.readEntries(m.pageNodes.value,false).catch(()=>{})},{immediate:true})
+watch([exitMode,rendered,w.page],()=>{if(exitMode.value&&w.page.value==='home')void w.readEntries(rendered.value,false).catch(()=>{})},{immediate:true})
 const exitFields=['line','ip','label','ipTag','cfChallenge','purity'] as const
 const sites=computed(()=>targets.filter(t=>w.displayTargets.value.includes(t.id)))
 // 同名节点的七天统计包含配置变化前后的历史。
@@ -99,7 +107,7 @@ function weeklyTitle(n:NodeOption,metric:'responseRate'|'volatility'){
  const s=weeklyStat(n),error=m.weeklyErrors.value[weeklyHistoryKey(n)]
  if(error)return error
  if(metric==='volatility'&&(!s||s.all.volatility==null))return '满 5 轮后显示'
- if(!s)return '近 7 天 · 0 轮'
+ if(!s)return '正在读取近 7 天记录'
  const show=(v:number|null)=>v==null?'—':metric==='responseRate'?Math.round(v)+'%':Math.round(v)+' ms'
  const base=metric==='responseRate'?'近 7 天':'慢的时候比快的时候多多少（P90−P10）'
  if(s.allOld)return '近 7 天只有旧配置记录 · 当前配置还没测过'
@@ -175,7 +183,10 @@ const readingNotice=computed(()=>{
  return m.visibleNodes.value.some(v=>sameReadingNode(v,n))?'':'这条节点在当前筛选之外，保留本次浏览。'
 })
 function readerLabel(offset:number){const n=readingNodes.value[readingIndex.value+offset];return n?nodeDisplayName(n)+' · '+m.sourceLabel(n):undefined}
-function focusReadingRow(){const n=readingNode.value;if(!n)return;const row=readingCurrent.value?Array.from(table.value?.querySelectorAll<HTMLElement>('[data-node-key]')||[]).find(row=>row.dataset.nodeKey===key(n)):undefined;if(!row){table.value?.focus({preventScroll:true});return}row.querySelector<HTMLButtonElement>('.hd-node-open')?.focus({preventScroll:true});row.scrollIntoView?.({block:'nearest',inline:'nearest'})}
+async function focusReadingRow(){
+ const node=readingNode.value
+ if(!node||!readingCurrent.value||!await m.rowWindow.reveal(node,true))table.value?.focus({preventScroll:true})
+}
 function showReadingNode(n:NodeOption){
  readingNode.value={...n};focusKey.value=key(n);m.closeHover()
  const index=m.visibleNodes.value.findIndex(v=>sameReadingNode(v,n));if(index>=0)m.currentPage.value=m.pageSize.value>0?Math.floor(index/m.pageSize.value)+1:1
@@ -208,7 +219,7 @@ function changePage(step:number,fromFooter=false){
  m.currentPage.value+=step
  if(fromFooter)void nextTick(()=>table.value?.scrollIntoView?.({block:'start'}))
 }
-function moveReading(offset:number){const n=readingNodes.value[readingIndex.value+offset];if(!n)return;w.latencyReportFocus.value=null;showReadingNode(n)}
+function moveReading(offset:number){const n=readingNodes.value[readingIndex.value+offset];if(!n)return;w.latencyReportFocus.value=null;showReadingNode(n);void m.rowWindow.reveal(n)}
 function toggleDetails(){if(inspectorOpen.value)closeDetails();else if(focusNode.value)startReading(focusNode.value)}
 // 检查器宽度可拖动（或用 ←→），记在本机。
 const SIDE_MIN=340,SIDE_MAX=680
@@ -226,10 +237,10 @@ function startResize(e:PointerEvent){
 }
 // ⌘K「查看节点」：只改查看中的节点和页码，不勾选、不动筛选；被筛掉的节点改用详情弹窗查看。
 const table=ref<HTMLElement>()
-const rowScroller=ref<HTMLElement>(),toolbar=ref<HTMLElement>(),workArea=ref<HTMLElement>(),toolbarHeight=ref(0)
+const toolbar=ref<HTMLElement>(),workArea=ref<HTMLElement>(),toolbarHeight=ref(0)
 let toolbarObserver:ResizeObserver|undefined,lastHorizontalScroll=-1
 function syncTableHeading(){const next=rowScroller.value?.scrollLeft||0;if(next===lastHorizontalScroll)return;lastHorizontalScroll=next;table.value?.style.setProperty('--hd-horizontal-offset',next+'px')}
-function measureToolbar(){toolbarHeight.value=toolbar.value?.getBoundingClientRect().height||0;workAreaWidth.value=workArea.value?.getBoundingClientRect().width||0;void nextTick(syncTableHeading)}
+function measureToolbar(){toolbarHeight.value=toolbar.value?.getBoundingClientRect().height||0;workAreaWidth.value=workArea.value?.getBoundingClientRect().width||0;m.rowWindow.schedule();void nextTick(syncTableHeading)}
 onMounted(()=>{measureToolbar();if(typeof ResizeObserver!=='undefined'&&toolbar.value){toolbarObserver=new ResizeObserver(measureToolbar);toolbarObserver.observe(toolbar.value);if(workArea.value)toolbarObserver.observe(workArea.value)}})
 onBeforeUnmount(()=>toolbarObserver?.disconnect())
 watch(()=>w.viewRequest.value,async n=>{
@@ -251,20 +262,20 @@ watch(()=>w.viewRequest.value,async n=>{
  const i=m.visibleNodes.value.findIndex(v=>sameReadingNode(v,n))
  if(i<0){w.inspectNode.value=n;return}
  startReading(n,false)
- void nextTick(()=>table.value?.querySelector<HTMLElement>('.hd-tr.focus')?.scrollIntoView?.({block:'nearest'}))
+ void m.rowWindow.reveal(n)
 },{immediate:true})
 function isFocus(n:NodeOption){const current=inspectorOpen.value&&readingNode.value?readingNode.value:focusNode.value;return !!current&&sameReadingNode(current,n)}
 const selectedKeySet=computed(()=>new Set(w.selectedKeys.value))
 function selected(n:NodeOption){return selectedKeySet.value.has(key(n))}
-const verdicts=computed(()=>showVerdict.value?Object.fromEntries(m.pageNodes.value.map(n=>{
+const verdicts=computed(()=>showVerdict.value?Object.fromEntries(rendered.value.map(n=>{
  const review=latencyReviewFor(n)
  return [key(n),m.rowVerdict(n,review?.target==='all'?review.point:undefined)]
 })):{})
 function run(){if(filterScopePending.value)return;if(exitMode.value){m.closeHover();w.openReputationPlan([...m.runNodes.value]);return}if(w.project.value==='combined')m.openCombinedPlan();else{m.closeHover();w.openPlan([...m.runNodes.value])}}
-const wholeLatencyHistory=computed(()=>Object.fromEntries(showVerdict.value?m.pageNodes.value.map(n=>[
+const wholeLatencyHistory=computed(()=>Object.fromEntries(showVerdict.value?rendered.value.map(n=>[
  key(n),m.sitePoints(n,'all').filter(p=>w.displayTargets.value.some(id=>latencySiteSamples(p,id).length)).slice(-8),
 ]):[]))
-const downloadRows=computed(()=>showDownload.value?Object.fromEntries(m.pageNodes.value.map(n=>{
+const downloadRows=computed(()=>showDownload.value?Object.fromEntries(rendered.value.map(n=>{
  const records=[...new Map([...(w.downloads.value[key(n)]||[]),...(m.qualityData.value[key(n)]?.downloads||[])].map(a=>[a.attempt_id,a])).values()]
  const {latest}=downloadEvidence(records),reading=downloadReading(latest)
  const val=reading?.value??null,peak=downloadPeakSpeed(latest),avg=downloadAverageSpeed(latest)
@@ -274,7 +285,7 @@ const downloadRows=computed(()=>showDownload.value?Object.fromEntries(m.pageNode
  const metric=m.downloadMetric(n),tone=m.downloadMetricTone(n),context=overviewMode.value?'':m.downloadMetricContext(n)
  return [key(n),{val,pct,label:reading?.label||'',source,at,secondary,hasAttempt:!!latest,metric,tone,context}]
 })):{})
-const nodeRowMeta=computed(()=>Object.fromEntries(m.pageNodes.value.map(n=>{
+const nodeRowMeta=computed(()=>Object.fromEntries(rendered.value.map(n=>{
  const parsed=nodeDisplayParts(n)
  const source=exitMode.value?w.nodeAirportName(n):m.sourceLabel(n)
  const fullSource=m.sourceLabel(n)
@@ -302,7 +313,7 @@ function roundLatencySummary(pt:TrendPoint|undefined){
  if(!measuredSites)return null
  return {med:median(vals),responding:vals.length,measuredSites,time:pt.time}
 }
-const overviewLatencyMap=computed(()=>overviewMode.value?Object.fromEntries(m.pageNodes.value.map(n=>{
+const overviewLatencyMap=computed(()=>overviewMode.value?Object.fromEntries(rendered.value.map(n=>{
  const verdict=verdicts.value[key(n)]
  const review=latencyReviewFor(n),reviewPoint=review?.target==='all'?review.point:undefined
  const siteData=sites.value.map(s=>{
@@ -380,7 +391,7 @@ const overviewLatencyMap=computed(()=>overviewMode.value?Object.fromEntries(m.pa
  const measured=verdict.tone!=='empty'||vals.length>0||curHasSamples
  return [key(n),{measured,verdict,ms:med!==null?`${Math.round(med)} ms`:'',sub:vals.length?`${vals.length}/${sites.value.length} 站响应`:curHasSamples?`0/${sites.value.length} 站响应`:'',anomalies,tipSites,delta,compareTip,reviewing:!!reviewPoint,roundTime:curPoint?.time||''}]
 })):{})
-const overviewUnlockMap=computed(()=>overviewMode.value?Object.fromEntries(m.pageNodes.value.map(n=>{
+const overviewUnlockMap=computed(()=>overviewMode.value?Object.fromEntries(rendered.value.map(n=>{
  const region=w.nodeUnlockRegion(n),ipType=exitRows.value[key(n)]?.ipKind.type
  const groups=displayUnlockGroups.value.map(g=>({id:g.id,name:g.name,...unlockGroupDetailFor(g,catalog.value,serviceId=>m.shownService(n,serviceId),region,w.skipByApplicableRegions.value,w.settings.value?.unlock_service_regions,ipType)})).filter(g=>g.total>0||g.attemptedItems.length>0||(g.tone!=='empty'&&g.label!=='未测'&&g.label!=='—'))
  const itemRank=(tone:string)=>tone==='bad'?0:tone==='warn'?1:tone==='good'?2:3
@@ -388,7 +399,7 @@ const overviewUnlockMap=computed(()=>overviewMode.value?Object.fromEntries(m.pag
  const items=groups.flatMap(g=>g.attemptedItems.map(item=>({...item,groupName:g.name}))).filter(item=>{if(seenIds.has(item.id))return false;seenIds.add(item.id);return true}).sort((a,b)=>Number(b.id==='antigravity')-Number(a.id==='antigravity')||itemRank(a.tone)-itemRank(b.tone))
  return [key(n),{groups,items}]
 })):{})
-const serviceGroupMap=computed(()=>showServiceGroups.value?Object.fromEntries(m.pageNodes.value.map(n=>{
+const serviceGroupMap=computed(()=>showServiceGroups.value?Object.fromEntries(rendered.value.map(n=>{
  const region=w.nodeUnlockRegion(n),ipType=exitRows.value[key(n)]?.ipKind.type
  return [key(n),displayUnlockGroups.value.map(g=>({id:g.id,name:g.name,...unlockGroupDetailFor(g,catalog.value,serviceId=>m.shownService(n,serviceId),region,w.skipByApplicableRegions.value,w.settings.value?.unlock_service_regions,ipType)}))]
 })):{})
@@ -436,7 +447,7 @@ function showServiceGroupTip(e:MouseEvent,n:NodeOption,g:(typeof serviceGroupMap
   ...anchor,
  },trigger)
 }
-const weeklyRowMap=computed(()=>showSites.value?Object.fromEntries(m.pageNodes.value.map(n=>[key(n),{
+const weeklyRowMap=computed(()=>showSites.value?Object.fromEntries(rendered.value.map(n=>[key(n),{
  old:weeklyOld(n),
  respText:weeklyText(n,'responseRate'),
  respTone:weeklyTone(n),
@@ -465,7 +476,7 @@ const shownRange=computed(()=>{
  const start=(m.currentPage.value-1)*size+1,end=Math.min(start+size-1,total)
  return `第 ${start}–${end} 条，共 ${total} 条`
 })
-watch(columns,()=>{void nextTick(syncTableHeading)})
+watch(columns,()=>{m.rowWindow.reset();void nextTick(syncTableHeading)})
 const allOnPage=computed(()=>m.pageNodes.value.length>0&&m.pageNodes.value.every(selected))
 const scopeAirportNodes=computed(()=>w.proxyNodes.value.filter(n=>w.airportFilter.value==='all'||w.nodeAirportId(n)===w.airportFilter.value))
 const regionChips=computed(()=>{
@@ -494,6 +505,12 @@ function toggleRegionChip(code:string){
 function toggleExcludeMode(){
  w.excludeRegion.value=!w.excludeRegion.value
 }
+watch(rendered,nodes=>{
+ clearAttrTip()
+ const el=document.activeElement
+ const id=el instanceof HTMLElement?el.closest<HTMLElement>('[data-node-key]')?.dataset.nodeKey:undefined
+ if(id&&rowScroller.value?.contains(el)&&!nodes.some(n=>key(n)===id))table.value?.focus({preventScroll:true})
+})
 function keyNav(e:KeyboardEvent){
  const target=e.target as HTMLElement
  if(e.altKey||e.ctrlKey||e.metaKey||target!==table.value&&!target.closest('.hd-node-open'))return
@@ -502,10 +519,7 @@ function keyNav(e:KeyboardEvent){
  const next=e.key==='ArrowDown'?list[Math.min(i+1,list.length-1)]:e.key==='ArrowUp'?list[Math.max(i-1,0)]:e.key==='Home'?list[0]:e.key==='End'?list.at(-1):undefined
  if(next){
   e.preventDefault();m.closeHover();w.latencyReportFocus.value=null;focusKey.value=key(next);if(inspectorOpen.value)startReading(next)
-  void nextTick(()=>{
-   const row=Array.from(table.value?.querySelectorAll<HTMLElement>('[data-node-key]')||[]).find(row=>row.dataset.nodeKey===key(next))
-   row?.querySelector<HTMLButtonElement>('.hd-node-open')?.focus({preventScroll:true});row?.scrollIntoView?.({block:'nearest',inline:'nearest'})
-  })
+  void m.rowWindow.reveal(next,true)
  }else if(e.key==='Enter'&&target===table.value&&focusNode.value){e.preventDefault();focus(focusNode.value)}
 }
 </script>
@@ -591,7 +605,7 @@ function keyNav(e:KeyboardEvent){
                 <label>延迟按哪个站点算<UiSelect v-model="w.displayTarget.value" aria-label="质量统计站点"><option v-for="s in targets" :key="s.id" :value="s.id">{{s.name}}</option></UiSelect></label>
               </template>
             </div>
-            <p class="hd-muted hd-more-note">数据截止 {{date(m.qualityGate.value==='response'?weeklyProgress.until:m.qualityCutoff.value)}} · 各项分别测量，不作综合打分<button class="hd-link" :disabled="m.qualityGate.value==='response'?weeklyProgress.processed<weeklyProgress.total:m.qualityLoading.value" @click="m.qualityGate.value==='response'?m.refreshWeekly():m.readQualityNodes(qualityFiltering?w.proxyNodes.value:m.pageNodes.value,true)">{{m.qualityLoading.value?'读取中…':'更新质量记录'}}</button></p>
+            <p class="hd-muted hd-more-note">数据截止 {{date(m.qualityGate.value==='response'?weeklyProgress.until:m.qualityCutoff.value)}} · 各项分别测量，不作综合打分<button class="hd-link" :disabled="m.qualityGate.value==='response'?weeklyProgress.processed<weeklyProgress.total:m.qualityLoading.value" @click="m.qualityGate.value==='response'?m.refreshWeekly():m.refreshQuality()">{{m.qualityLoading.value?'读取中…':'更新质量记录'}}</button></p>
             <p v-if="qualityFiltering" class="hd-muted" role="status">{{m.qualityGate.value==='response'?(m.qualityFiltersPending.value?'正在读取近 7 天延迟历史…':`按近 7 天采样响应率 ≥90% 筛选 · 当前符合 ${m.visibleNodes.value.length} 个`):m.allQualityReady.value?`已读固定范围 ${w.proxyNodes.value.length} 个节点 · 当前符合 ${m.visibleNodes.value.length} 个 · 读取失败 ${Object.keys(m.qualityErrors.value).length} 个 · 存在缺页/读取错误 ${Object.values(m.qualityData.value).filter(e=>!e.complete).length} 个（只限制对应类型的证据）`:`正在读取全部 ${w.proxyNodes.value.length} 个节点的历史记录（已读 ${Object.keys(m.qualityData.value).length}）；读取完成后应用条件筛选与排序`}}</p>
   </section>
         </div>
@@ -639,7 +653,7 @@ function keyNav(e:KeyboardEvent){
       </div>
     </nav>
     <div class="hd-body" :class="{'overview-mode':overviewMode,'latency-mode':showSites,'download-mode':!exitMode&&w.project.value==='download','service-mode':!exitMode&&w.project.value==='service','exit-mode':exitMode,'full-table':detailsOverlay||!inspectorOpen}" :style="{'--hd-side-w':visibleSideWidth+'px','--hd-overview-width':overviewMinWidth+'px','--hd-latency-width':latencyMinWidth+'px','--hd-download-width':downloadMinWidth+'px','--hd-service-width':serviceMinWidth+'px','--hd-exit-width':exitMinWidth+'px'}">
-      <div ref="table" class="hd-table" role="table" aria-label="节点列表" :aria-describedby="latencyTab?readingHintId:undefined" tabindex="0" :style="{'--hd-cols':columns}" @keydown="keyNav">
+      <div ref="table" class="hd-table" role="table" aria-label="节点列表" :aria-rowcount="m.pageNodes.value.length+1" :aria-describedby="latencyTab?readingHintId:undefined" tabindex="0" :style="{'--hd-cols':columns}" @keydown="keyNav">
         <div class="hd-table-head" role="rowgroup">
         <div class="hd-tr hd-th" role="row">
           <span role="columnheader"><input type="checkbox" :checked="allOnPage" aria-label="选择本页全部节点" @change="w.toggleAll(m.pageNodes.value)"></span>
@@ -666,7 +680,8 @@ function keyNav(e:KeyboardEvent){
         </div>
         </div>
         <div ref="rowScroller" class="hd-row-scroll" role="rowgroup" @scroll="syncTableHeading">
-        <div v-for="n in m.pageNodes.value" :key="key(n)" v-memo="[exitMode?'exit':w.project.value,isFocus(n)&&(inspectorOpen||!!focusKey),selected(n),isClashUsing(n),nodeRowMeta[key(n)],overviewMode?overviewLatencyMap[key(n)]:undefined,overviewMode||(!exitMode&&w.project.value==='download')?downloadRows[key(n)]:undefined,overviewMode?overviewUnlockMap[key(n)]:undefined,overviewMode||exitMode||showVerdict?exitRows[key(n)]:undefined,showVerdict&&!overviewMode?verdicts[key(n)]:undefined,showSites?weeklyRowMap[key(n)]:undefined,showVerdict?wholeLatencyHistory[key(n)]:undefined,showVerdict?latencyReviewFor(n):undefined,showVerdict?w.displayTargets.value.length:0,showServiceGroups?serviceGroupMap[key(n)]:undefined,!exitMode&&w.project.value==='download'?w.busy.value:false]" :data-node-key="key(n)" class="hd-tr" role="row" :class="{focus:isFocus(n)&&(inspectorOpen||!!focusKey),selected:selected(n),'clash-using':isClashUsing(n)}" :aria-selected="selected(n)" @click="focus(n)">
+        <div v-if="before" aria-hidden="true" :style="{height:before+'px'}"/>
+        <div v-for="(n,index) in rendered" :aria-rowindex="windowStart+index+2" :key="key(n)" v-memo="[windowStart+index,showVerdict?m.historyPlaceholder(n,'latency'):null,showDownload?m.historyPlaceholder(n,'download'):null,overviewMode||showServiceGroups?m.historyPlaceholder(n,'service'):null,exitMode?'exit':w.project.value,isFocus(n)&&(inspectorOpen||!!focusKey),selected(n),isClashUsing(n),nodeRowMeta[key(n)],overviewMode?overviewLatencyMap[key(n)]:undefined,overviewMode||(!exitMode&&w.project.value==='download')?downloadRows[key(n)]:undefined,overviewMode?overviewUnlockMap[key(n)]:undefined,overviewMode||exitMode||showVerdict?exitRows[key(n)]:undefined,showVerdict&&!overviewMode?verdicts[key(n)]:undefined,showSites?weeklyRowMap[key(n)]:undefined,showVerdict?wholeLatencyHistory[key(n)]:undefined,showVerdict?latencyReviewFor(n):undefined,showVerdict?w.displayTargets.value.length:0,showServiceGroups?serviceGroupMap[key(n)]:undefined,!exitMode&&w.project.value==='download'?w.busy.value:false]" :data-node-key="key(n)" class="hd-tr" role="row" :class="{focus:isFocus(n)&&(inspectorOpen||!!focusKey),selected:selected(n),'clash-using':isClashUsing(n)}" :aria-selected="selected(n)" @click="focus(n)">
           <span role="cell" @click.stop><input type="checkbox" :checked="selected(n)" :aria-label="'选择 '+nodeRowMeta[key(n)].displayName" @change="w.toggleNode(n)"></span>
           <span role="cell" class="hd-node" :class="nodeRowMeta[key(n)].regionClass" :title="n.display_name+' · '+nodeRowMeta[key(n)].fullSource+' · '+n.type"><span><div class="hd-node-title"><span class="hd-flag" :class="nodeRowMeta[key(n)].regionClass">{{n.country_code||'—'}}</span><span v-if="isClashUsing(n)" class="hd-clash-active-badge" aria-label="Clash 正在使用" title="Clash 正在使用"><i class="hd-clash-node-dot" aria-hidden="true"/>在用</span><button class="hd-node-open" :tabindex="isFocus(n)?0:-1" :aria-label="'查看 '+nodeRowMeta[key(n)].displayName+' · '+nodeRowMeta[key(n)].fullSource" @focus="focusKey=key(n)" @click.stop="focus(n)"><strong><span class="hd-node-region">{{nodeRowMeta[key(n)].region}}</span><template v-for="(part,idx) in nodeRowMeta[key(n)].parts" :key="idx"><span class="hd-node-sep"> · </span><span class="hd-node-part" :class="part.kind" :title="part.hintDetail" @mouseenter="showAttrTip($event,part.text)" @mouseleave="clearAttrTip">{{part.text}}</span></template></strong></button></div><small><span class="hd-source-label">{{nodeRowMeta[key(n)].source}}</span> · <b class="hd-proto-tag" :class="nodeRowMeta[key(n)].protoClass">{{n.type}}</b></small>
             <span v-if="showVerdict&&wholeLatencyHistory[key(n)]?.length" class="hd-round-history"><span>整轮历史</span><LatencyHistoryMarks class="hd-round-marks" :node="n" :points="wholeLatencyHistory[key(n)]" target="all" label="整轮历史" :selected="latencyReviewFor(n)?.target==='all'?latencyReviewFor(n)?.point:undefined" @select="onWholeHistorySelect"/></span>
@@ -682,7 +697,7 @@ function keyNav(e:KeyboardEvent){
                   <span v-if="overviewLatencyMap[key(n)].anomalies.length>3" class="hd-ov-tag empty">+{{overviewLatencyMap[key(n)].anomalies.length-3}}</span>
                 </span>
               </template>
-              <span v-else class="hd-empty-pill">未测延迟</span>
+              <span v-else class="hd-empty-pill">{{m.historyPlaceholder(n,'latency')||'未测延迟'}}</span>
             </span>
             <span role="cell" class="hd-ov-cell">
               <template v-if="downloadRows[key(n)]?.val!==null">
@@ -691,7 +706,7 @@ function keyNav(e:KeyboardEvent){
                 <small class="hd-ov-sub">{{[downloadRows[key(n)].source,downloadRows[key(n)].label].filter(Boolean).join(' · ')}}</small>
               </template>
               <span v-else-if="downloadRows[key(n)].tone!=='empty'&&downloadRows[key(n)].metric!=='未测'" class="hd-ov-main"><b class="hd-pill" :class="downloadRows[key(n)].tone">{{downloadRows[key(n)].metric}}</b></span>
-              <span v-else class="hd-empty-pill">未测速</span>
+              <span v-else class="hd-empty-pill">{{m.historyPlaceholder(n,'download')||'未测速'}}</span>
             </span>
             <span role="cell" class="hd-ov-cell" @mouseenter="showOverviewUnlockTip($event,n)" @mouseleave="leaveUnlockChartTip">
               <template v-if="overviewUnlockMap[key(n)].groups.length">
@@ -703,7 +718,7 @@ function keyNav(e:KeyboardEvent){
                   <span v-if="overviewUnlockMap[key(n)].items.length>3" class="hd-ov-tag empty">+{{overviewUnlockMap[key(n)].items.length-3}}</span>
                 </span>
               </template>
-              <span v-else class="hd-empty-pill">未测解锁</span>
+              <span v-else class="hd-empty-pill">{{m.historyPlaceholder(n,'service')||'未测解锁'}}</span>
             </span>
             <span role="cell" class="hd-ov-cell">
               <span v-if="exitRows[key(n)].reputationSources.length||exitRows[key(n)].cfChallenge.tone!=='empty'||exitRows[key(n)].exitKnown||exitRows[key(n)].ipDriftLabel" class="hd-ov-chips" :title="exitRows[key(n)].purity.title">
@@ -718,7 +733,7 @@ function keyNav(e:KeyboardEvent){
             </span>
           </template>
           <template v-if="exitMode"><template v-for="field in exitFields" :key="field"><span v-if="field==='line'" role="cell" class="hd-exit-cell hd-line-cell"><span class="hd-line-badge" :title="exitRows[key(n)].line">{{exitRows[key(n)].line}}</span><span v-if="exitRows[key(n)].route" class="hd-route-tag" :class="exitRows[key(n)].routeTone" :title="exitRows[key(n)].routeTitle">{{exitRows[key(n)].route}}</span></span><span v-else-if="field==='ip'" role="cell" class="hd-exit-cell"><code v-if="exitRows[key(n)].ip&&exitRows[key(n)].ip!=='—'" class="hd-ip-code">{{exitRows[key(n)].ip}}</code><span v-else class="hd-empty-pill">待查询</span><span v-if="exitRows[key(n)].ipDriftLabel" class="hd-ov-chip warn">{{exitRows[key(n)].ipDriftLabel}}</span></span><span v-else-if="field==='ipTag'" role="cell" class="hd-exit-cell hd-ip-cell"><span class="hd-ip-tag" :class="exitRows[key(n)].ipKind.tone" :title="'IP 类型：'+exitRows[key(n)].ipKind.detail">{{exitRows[key(n)].ipTag}}</span></span><span v-else-if="field==='cfChallenge'" role="cell" class="hd-exit-cell hd-cf-cell"><span class="hd-cf-tag" :class="exitRows[key(n)].cfChallenge.tone" :title="exitRows[key(n)].cfChallenge.label+' · '+exitRows[key(n)].cfChallenge.detail">{{exitRows[key(n)].cfChallenge.shortLabel}}</span></span><span v-else-if="field==='purity'" role="cell" class="hd-exit-cell hd-purity-cell" :class="exitRows[key(n)].purity.tone" :title="exitRows[key(n)].purity.title"><template v-if="exitRows[key(n)].reputationSources.length||exitRows[key(n)].reputationIssues.length"><span class="hd-rep-grid"><span v-for="src in exitRows[key(n)].reputationSources.filter(s=>s.risk!==null)" :key="src.id" class="hd-rep-chip" :class="src.tone" :title="src.detail"><b>{{src.name}}</b><i>{{src.risk}}</i></span><span v-for="iss in exitRows[key(n)].reputationIssues.slice(0,2)" :key="iss" class="hd-rep-chip issue" :title="exitRows[key(n)].reputationIssues.join(' · ')">{{iss}}</span></span><small v-if="exitRows[key(n)].purity.divergent" class="hd-rep-note warn">多站分歧大 · 风险分越低越净</small><small v-else-if="exitRows[key(n)].purity.singleFallback" class="hd-rep-note warn">仅单站返回 · 不可直接判纯净</small><small v-else-if="exitRows[key(n)].riskLabel.startsWith('机器')" class="hd-rep-note">{{exitRows[key(n)].riskLabel}}</small></template><span v-else class="hd-empty-pill">未测</span></span><span v-else role="cell" class="hd-exit-cell"><span class="hd-exit-pill" :class="exitRows[key(n)].tone" :title="exitRows[key(n)].detail">{{exitRows[key(n)].label==='未测'?'待检测':exitRows[key(n)].label}}</span></span></template></template>
-          <span v-if="showVerdict&&!overviewMode" role="cell"><b class="hd-pill" :class="[verdicts[key(n)].tone,{'partial-sites':verdicts[key(n)].label.startsWith('部分站点不通')}]">{{verdicts[key(n)].label}}</b></span>
+          <span v-if="showVerdict&&!overviewMode" role="cell"><b class="hd-pill" :class="[verdicts[key(n)].tone,{'partial-sites':verdicts[key(n)].label.startsWith('部分站点不通')}]">{{verdicts[key(n)].tone==='empty'?(m.historyPlaceholder(n,'latency')||verdicts[key(n)].label):verdicts[key(n)].label}}</b></span>
           <span v-if="showVerdict&&!overviewMode" role="cell" class="hd-num hd-purity-cell" :class="exitRows[key(n)].purity.tone" :title="exitRows[key(n)].purity.title">
             <span v-if="exitRows[key(n)].ipDriftLabel" class="hd-ov-chip warn">{{exitRows[key(n)].ipDriftLabel}}</span>
             <template v-if="exitRows[key(n)].reputationSources.length||exitRows[key(n)].reputationIssues.length">
@@ -732,7 +747,7 @@ function keyNav(e:KeyboardEvent){
             <template v-else>—</template>
           </span>
           <template v-if="showSites"><span role="cell" class="hd-num hd-history-cell" :class="weeklyRowMap[key(n)].respTone" :title="weeklyRowMap[key(n)].respTitle">{{weeklyRowMap[key(n)].respText}}<small v-if="weeklyRowMap[key(n)].old" class="old-tag">旧</small></span><span role="cell" class="hd-num hd-history-cell" :class="weeklyRowMap[key(n)].volTone" :title="weeklyRowMap[key(n)].volTitle">{{weeklyRowMap[key(n)].volText}}<small v-if="weeklyRowMap[key(n)].old" class="old-tag">旧</small></span></template>
-          <NodeResponseStrip v-if="showSites" :node="n" detailed :review="latencyReviewFor(n)" @round="openLatencyRound" @history="reviewLatencyRound"/>
+          <NodeResponseStrip v-if="showSites" :node="n" detailed :pending-label="m.historyPlaceholder(n,'latency')" :review="latencyReviewFor(n)" @round="openLatencyRound" @history="reviewLatencyRound"/>
           <template v-if="!exitMode&&w.project.value==='download'">
             <span role="cell" class="hd-num hd-dl-cell" :class="downloadRows[key(n)].tone" :title="downloadRows[key(n)].context">
               <template v-if="downloadRows[key(n)]?.val!==null">
@@ -740,7 +755,7 @@ function keyNav(e:KeyboardEvent){
                 <span class="hd-speed-bar"><i :class="downloadRows[key(n)].tone" :style="{width:downloadRows[key(n)].pct+'%'}"/></span>
               </template>
               <b v-else-if="downloadRows[key(n)].tone!=='empty'&&downloadRows[key(n)].metric!=='未测'" class="hd-pill" :class="downloadRows[key(n)].tone">{{downloadRows[key(n)].metric}}</b>
-              <span v-else class="hd-empty-pill">未测速</span>
+              <span v-else class="hd-empty-pill">{{m.historyPlaceholder(n,'download')||'未测速'}}</span>
             </span>
             <span role="cell" class="hd-dl-secondary">
               <span v-if="downloadRows[key(n)]?.secondary" class="hd-ov-chip empty">{{downloadRows[key(n)].secondary}}</span>
@@ -767,6 +782,7 @@ function keyNav(e:KeyboardEvent){
             </div>
           </template>
         </div>
+        <div v-if="after" aria-hidden="true" :style="{height:after+'px'}"/>
         <div v-if="!m.pageNodes.value.length" class="hd-empty"><Icon name="layers"/><strong>{{!w.airports.value.length?'先添加一份机场订阅':!chosen.length?'先选择一个机场':hasSourceNodes?'节点被筛选条件隐藏了':'这个机场还没有节点'}}</strong><button class="hd-btn" @click="!w.airports.value.length?w.page.value='airports':!chosen.length?m.picker.value=true:hasSourceNodes?clearFilters():w.page.value='airports'">{{!w.airports.value.length?'添加机场':!chosen.length?'选择机场':hasSourceNodes?'清除筛选':'管理订阅'}}</button></div>
         </div>
       </div>

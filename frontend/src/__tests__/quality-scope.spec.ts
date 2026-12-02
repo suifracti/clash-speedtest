@@ -1,5 +1,7 @@
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {flushPromises,mount,type VueWrapper} from '@vue/test-utils'
+import {defineComponent,inject} from 'vue'
+import {homeModelKey,type HomeModel} from '../components/home/homeModel'
 import HomeView from '../components/HomeView.vue'
 import {createWorkspace,workspaceKey} from '../workspace'
 import {api} from '../api'
@@ -39,6 +41,25 @@ function latency(){return wrapper!.get('.hd-latency').text()}
 // describes the selected round and must not silently inherit that aggregation.
 function windowStats(){return wrapper!.findAll('.hd-latency .hd-site-name').map(e=>e.attributes('title')||'').filter(text=>text.includes('次响应')||text.includes('读取失败')).join(' ')}
 function emptyEvidence(node:NodeOption){const e=evidence(node,40);e.tests=[];return e}
+
+it('shares reversed overlapping quality reads, including nodes queued by the other caller',async()=>{
+ let model!:HomeModel
+ const consumer=defineComponent({setup(){model=inject(homeModelKey)!;return ()=>null}})
+ w=createWorkspace()
+ wrapper=mount(HomeView,{global:{provide:{[workspaceKey as symbol]:w},stubs:{HomeWorkbench:consumer}}})
+ const five=fresh.slice(0,5)
+ let release!:()=>void
+ const barrier=new Promise<void>(resolve=>{release=resolve})
+ let active=0,peak=0
+ readQualityMock.mockImplementation(async(n:NodeOption)=>{
+  peak=Math.max(peak,++active);await barrier;active--
+  return emptyEvidence(n)
+ })
+ const forwards=model.readQualityNodes(five),backwards=model.readQualityNodes([...five].reverse())
+ release();await Promise.all([forwards,backwards])
+ expect(peak).toBeLessThanOrEqual(4)
+ expect(readQualityMock.mock.calls.map(([n])=>key(n)).sort()).toEqual(five.map(key).sort())
+})
 
 it('refreshes the completed saved round without a manual click, but not while the frozen plan is running',async()=>{
  let saved=false

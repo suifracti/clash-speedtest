@@ -79,6 +79,68 @@ afterEach(()=>{
   document.body.innerHTML='';vi.unstubAllGlobals()
 })
 
+it.each([178,500])('windows %i nodes while selecting the full page and navigating to either end',async count=>{
+  window.localStorage.setItem('speedtest-page-size','0')
+  const template=nodes()[0]!
+  const fixture=Array.from({length:count},(_,i)=>({...template,node_key:'row-'+i,node_identity_key:'identity-'+i,display_name:'香港 '+String(i).padStart(3,'0')}))
+  let scrollTop=0
+  vi.stubGlobal('scrollTo',vi.fn(({top}:{top:number})=>{scrollTop=top}))
+  const rect=HTMLElement.prototype.getBoundingClientRect
+  vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockImplementation(function(this:HTMLElement){
+    if(this.classList.contains('hd-row-scroll'))return new DOMRect(0,200-scrollTop,1000,count*60)
+    return rect.call(this)
+  })
+  const scrollY=Object.getOwnPropertyDescriptor(window,'scrollY')!
+  Object.defineProperty(window,'scrollY',{configurable:true,get:()=>scrollTop})
+  try{
+    const {workspace,wrapper}=attachHome({nodes:fixture})
+    const rows=()=>wrapper.findAll('.hd-row-scroll [data-node-key]')
+    expect(rows().length).toBeLessThan(count)
+    await wrapper.get('[aria-label="选择本页全部节点"]').setValue(true)
+    expect(workspace.selectedNodes.value).toHaveLength(count)
+    const table=wrapper.get('[role="table"][aria-label="节点列表"]')
+    await table.trigger('keydown',{key:'End'});await flushPromises()
+    expect(document.activeElement?.closest('[data-node-key]')?.getAttribute('data-node-key')).toBe(key(fixture[count-1]!))
+    await table.trigger('keydown',{key:'Home'});await flushPromises()
+    expect(document.activeElement?.closest('[data-node-key]')?.getAttribute('data-node-key')).toBe(key(fixture[0]!))
+    expect(rows().length).toBeLessThan(count)
+  }finally{Object.defineProperty(window,'scrollY',scrollY);vi.restoreAllMocks()}
+})
+
+it('reuses completed and in-flight monitor reads across a return, isolating revisions',async()=>{
+  const n=nodes()[0]!
+  // Quality aggregates also read RTT with a different query size.
+  const monitor=vi.mocked(api.monitorSamples)
+  let release!:()=>void
+  monitor.mockImplementation(async query=>{
+    if(query.limit===480&&query.config_revision_key===n.config_revision_key)await new Promise<void>(resolve=>{release=resolve})
+    return {items:[],has_more:false,next_cursor:''}
+  })
+  try{
+    const {workspace}=attachHome({nodes:[n]})
+    workspace.project.value='latency';await flushPromises()
+    const reads=()=>monitor.mock.calls.map(([query])=>query).filter(query=>query.limit===480)
+    workspace.page.value='history';await flushPromises();workspace.page.value='home';await flushPromises()
+    expect(reads()).toHaveLength(1)
+    release();await flushPromises()
+    workspace.page.value='airports';await flushPromises();workspace.page.value='home';await flushPromises()
+    expect(reads()).toHaveLength(1)
+    workspace.nodes.value=[{...n,config_revision_key:'replacement'}];await flushPromises()
+    expect(reads().map(q=>q.config_revision_key)).toEqual([n.config_revision_key,'replacement'])
+  }finally{monitor.mockImplementation(async()=>({items:[],has_more:false,next_cursor:''}))}
+})
+
+it('reads the full filtered seven-day scope for the detailed verdict sort',async()=>{
+  const fixture=nodes().filter(n=>n.profile_id===profileIds[0]).slice(0,25)
+  const {workspace,wrapper}=attachHome({nodes:fixture})
+  workspace.project.value='latency';await flushPromises()
+  const scopes=vi.mocked(api.latencyHistoryScopes)
+  expect(scopes).toHaveBeenCalledTimes(20)
+  const verdict=wrapper.findAll('.hd-column-sort').find(button=>button.text()==='结论')!
+  await verdict.trigger('click');await flushPromises()
+  expect(new Set(scopes.mock.calls.map(([node])=>key(node)))).toEqual(new Set(fixture.map(key)))
+})
+
 it('reads seven-day history for visible pages and reuses it when returning to a read page',async()=>{
   const {workspace,wrapper}=attachHome();await flushPromises()
   const reads=vi.mocked(api.latencyHistoryScopes)

@@ -54,6 +54,9 @@ export interface HomeModel {
  siteSummaries:ComputedRef<Record<string,SiteQualitySummary[]>>
  pageSize:Ref<number>
  setPageSize:(size:number)=>void
+ refreshQuality:()=>Promise<void>
+ historyPlaceholder:(node:NodeOption,kind:Exclude<Project,'combined'>)=>string
+ rowWindow:ReturnType<typeof import('./workbenchWindow').useWorkbenchWindow>
  pageNodes:ComputedRef<NodeOption[]>
  visibleNodes:ComputedRef<NodeOption[]>
  runNodes:ComputedRef<NodeOption[]>

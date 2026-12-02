@@ -10,7 +10,8 @@ import {mapLimited} from '../api'
 import {latencyTargetId} from '../latencyTargets'
 import {serviceAvailability,downloadGroup,servicePassed} from '../sharedResults'
 import {attemptTone} from '../measurementRounds'
-import {computed,nextTick,onBeforeUnmount,onMounted,provide,ref,watch} from 'vue'
+import {computed,nextTick,onBeforeUnmount,onMounted,provide,ref,shallowReactive,shallowRef,watch} from 'vue'
+import {useWorkbenchWindow} from './home/workbenchWindow'
 import HomeWorkbench from './home/HomeWorkbench.vue'
 import {homeModelKey,latencyVerdict,weeklyHistoryKey,weeklySummary,type WeeklySummary} from './home/homeModel'
 import {useWorkspace} from '../workspace'
@@ -63,21 +64,56 @@ function flushQualityBuffer(active:number){
  for(const [k,err] of Object.entries(errs)){qualityErrors.value[k]=err}
 }
 function resetQualityState(){qualityGeneration++;clearQualityBuffer();latestServiceCache.clear();qualityData.value={};qualityErrors.value={}}
+let qualityReaders=0
 async function readQualityNodes(nodes:NodeOption[],refresh=false,needed?:()=>boolean){
  if(refresh){resetQualityState();qualityCutoff.value=new Date().toISOString()}
- const active=qualityGeneration,until=qualityCutoff.value,since=new Date(Date.parse(until)-w.hours.value*3600000).toISOString();qualityLoading.value=true
- const targetNodes=nodes.filter(n=>!qualityData.value[key(n)]&&!pendingQualityData[key(n)])
- const batchMode=targetNodes.length>20,concurrency=targetNodes.length>40?2:4
- await mapLimited(targetNodes,concurrency,async n=>{if(active!==qualityGeneration||needed&&!needed())return;const k=key(n),id=active+'|'+k;if(qualityInflight.has(id))return qualityInflight.get(id);const task=(async()=>{try{const e=await readQuality(n,since,until);if(active===qualityGeneration){if(batchMode){pendingQualityData[k]=e;delete pendingQualityErrors[k];pendingQualityCount++;if(pendingQualityCount>=20)flushQualityBuffer(active);else if(!qualityFlushTimer)qualityFlushTimer=setTimeout(()=>flushQualityBuffer(active),120)}else{qualityData.value[k]=e;w.landingEvidence.value[k]=e.services;delete qualityErrors.value[k]}}}catch(e){if(active===qualityGeneration){const msg=e instanceof Error?e.message:String(e);if(batchMode){pendingQualityErrors[k]=msg;pendingQualityCount++;if(pendingQualityCount>=20)flushQualityBuffer(active);else if(!qualityFlushTimer)qualityFlushTimer=setTimeout(()=>flushQualityBuffer(active),120)}else qualityErrors.value[k]=msg}}finally{qualityInflight.delete(id)}})();qualityInflight.set(id,task);await task})
- flushQualityBuffer(active)
- if(active===qualityGeneration)qualityLoading.value=false
+ const active=qualityGeneration,until=qualityCutoff.value
+ const since=new Date(Date.parse(until)-w.hours.value*3600000).toISOString()
+ const missing=(k:string)=>!qualityData.value[k]&&!pendingQualityData[k]
+ const targetNodes=nodes.filter(n=>missing(key(n)))
+ if(!targetNodes.length)return
+ const batch=targetNodes.length>20
+ qualityReaders++;qualityLoading.value=true
+ try{
+  await mapLimited(targetNodes,targetNodes.length>40?2:4,async n=>{
+   const k=key(n),id=active+'|'+k
+   // Another viewport, a sort or an explicit refresh may own this node.
+   // Recheck at dispatch, including data buffered for the next Vue update.
+   while(active===qualityGeneration&&(!needed||needed())&&missing(k)){
+    const existing=qualityInflight.get(id)
+    if(existing)return existing
+    if(qualityInflight.size>=4){await Promise.race(qualityInflight.values());continue}
+    const request=(async()=>{
+     try{
+      const evidence=await readQuality(n,since,until)
+      if(active!==qualityGeneration)return
+      if(batch){pendingQualityData[k]=evidence;delete pendingQualityErrors[k]}
+      else{qualityData.value[k]=evidence;w.landingEvidence.value[k]=evidence.services;delete qualityErrors.value[k]}
+     }catch(error){
+      if(active!==qualityGeneration)return
+      const message=error instanceof Error?error.message:String(error)
+      if(batch)pendingQualityErrors[k]=message
+      else qualityErrors.value[k]=message
+     }
+     if(batch){
+      pendingQualityCount++
+      if(pendingQualityCount>=20)flushQualityBuffer(active)
+      else if(!qualityFlushTimer)qualityFlushTimer=setTimeout(()=>flushQualityBuffer(active),120)
+     }
+    })().finally(()=>qualityInflight.delete(id))
+    qualityInflight.set(id,request)
+    return request
+   }
+  })
+ }finally{
+  flushQualityBuffer(active)
+  qualityReaders--
+  qualityLoading.value=qualityReaders>0
+ }
 }
 // Only persisted terminal results invalidate the saved-history snapshot. Defer
 // while a plan/recovered task is active so its frozen comparison window stays put.
-const savedQualityVersion=computed(()=>[
- ...Object.values(w.latency.value).flat().filter(t=>t.persistence_state==='saved').map(t=>`latency|${key(t)}|${t.attempt_id}|${t.finished_at||''}`),
- ...(['download','service'] as const).flatMap(kind=>Object.values((kind==='download'?w.downloads:w.services).value).flat().filter(a=>a.persistence_state==='saved'&&!['queued','running','cancelling','saving'].includes(a.execution_state)).map(a=>`${kind}|${key(a)}|${a.attempt_id}|${a.finished_at||a.result?.finished_at||a.requested_at||''}`))
-].sort().join('\n'))
+const savedQualityVersion=w.savedHistoryVersion
 let appliedQualityVersion=savedQualityVersion.value
 watch([savedQualityVersion,()=>w.busy.value],([version,busy])=>{
  if(busy||version===appliedQualityVersion)return
@@ -121,10 +157,11 @@ const headerSort=ref(''),weeklyUntil=ref(new Date().toISOString())
 const weeklyColumn=computed(()=>['responseRate','volatility'].includes(headerSort.value))
 const metricHeader=computed(()=>!!headerSort.value&&headerSort.value!=='name'&&!weeklyColumn.value)
 const usesWeeklyHistory=computed(()=>['latency','combined'].includes(w.project.value)||qualityGate.value==='response')
-const weeklyFullScope=computed(()=>qualityGate.value==='response'||weeklyColumn.value)
+const verdictWeekly=computed(()=>headerSort.value==='verdict'&&w.project.value==='latency')
+const weeklyFullScope=computed(()=>qualityGate.value==='response'||weeklyColumn.value||verdictWeekly.value)
 function weeklyRead(id:string){return !!(weeklyStats.value[id]||weeklyErrors.value[id])}
 const weeklyReady=computed(()=>w.proxyNodes.value.every(n=>weeklyRead(weeklyHistoryKey(n))))
-const headerSortReady=computed(()=>headerSort.value==='name'||baseVisibleNodes.value.every(n=>weeklyColumn.value?weeklyRead(weeklyHistoryKey(n)):!!(qualityData.value[key(n)]||qualityErrors.value[key(n)])))
+const headerSortReady=computed(()=>headerSort.value==='name'||baseVisibleNodes.value.every(n=>weeklyColumn.value?weeklyRead(weeklyHistoryKey(n)):!!(qualityData.value[key(n)]||qualityErrors.value[key(n)])&&(!verdictWeekly.value||weeklyRead(weeklyHistoryKey(n)))))
 function sortHeader(column:string){
  headerSort.value=headerSort.value===column?'':column
  currentPage.value=1;closeHover()
@@ -144,9 +181,9 @@ function modeQualityNeedsAll(){
 }
 function readCurrentQuality(extra:NodeOption[]=[],refresh=false){
  const full=modeQualityNeedsAll(),sortScope=headerReadScope.value
- const nodes=full?w.proxyNodes.value:sortScope?baseVisibleNodes.value:pageNodes.value
+ const nodes=full?w.proxyNodes.value:sortScope?baseVisibleNodes.value:refresh?pageNodes.value:rowWindow.rendered.value
  const unique=extra.length?[...new Map([...nodes,...extra].map(node=>[key(node),node])).values()]:nodes
- return readQualityNodes(unique,refresh,!full&&sortScope&&!extra.length?()=>headerReadScope.value===sortScope&&w.page.value==='home':undefined)
+ return readQualityNodes(unique,refresh,()=>atHome.value&&(full?modeQualityNeedsAll():!sortScope||headerReadScope.value===sortScope))
 }
 const headerValues=computed(()=>{
  const field=headerSort.value
@@ -223,9 +260,9 @@ function headerValue(node:NodeOption,field:string):number|string|null{
  const total=results.reduce((sum,r)=>sum+r.total,0)
  return total?results.reduce((sum,r)=>sum+r.available,0)/total:null
 }
-watch([qualityGate,qualitySort],()=>{currentPage.value=1;if(qualityGate.value==='download'&&w.project.value!=='combined')w.project.value='download';else if(qualityGate.value==='service'&&w.project.value!=='combined')w.project.value='service';if(qualityGate.value!=='all'&&qualityGate.value!=='response'||qualitySort.value!=='existing')void readQualityNodes(w.proxyNodes.value)})
+watch([qualityGate,qualitySort],()=>{currentPage.value=1;if(qualityGate.value==='download'&&w.project.value!=='combined')w.project.value='download';else if(qualityGate.value==='service'&&w.project.value!=='combined')w.project.value='service';if(qualityGate.value!=='all'&&qualityGate.value!=='response'||qualitySort.value!=='existing')void readCurrentQuality()})
 watch(protocolFilter,()=>currentPage.value=1)
-watch([siteTarget,siteSort,siteGate],()=>{currentPage.value=1;closeHover();if(siteSort.value!=='existing'||siteGate.value!=='all')void readQualityNodes(w.proxyNodes.value)})
+watch([siteTarget,siteSort,siteGate],()=>{currentPage.value=1;closeHover();if(siteSort.value!=='existing'||siteGate.value!=='all')void readCurrentQuality()})
 watch(()=>w.region.value,r=>{if(r==='all')w.excludeRegion.value=false;currentPage.value=1})
 watch(()=>w.excludeRegion.value,()=>currentPage.value=1)
 const pageSize=ref(20)
@@ -233,9 +270,13 @@ function setPageSize(size:number){pageSize.value=size;currentPage.value=1;try{wi
 try{const raw=window.localStorage?.getItem('speedtest-page-size');if(raw!==null&&raw!==''){const s=Number(raw);if([10,20,50,100,0].includes(s))pageSize.value=s}}catch{}
 const chosen=computed(()=>w.airports.value.filter(a=>w.selectedAirportIds.value?.includes(a.id))),totalPages=computed(()=>pageSize.value<=0?1:Math.max(1,Math.ceil(visibleNodes.value.length/pageSize.value))),pageNodes=computed(()=>pageSize.value<=0?visibleNodes.value.slice():visibleNodes.value.slice((currentPage.value-1)*pageSize.value,currentPage.value*pageSize.value))
 
+const atHome=computed(()=>w.page.value==='home')
+const rowWindow=useWorkbenchWindow(pageNodes,atHome)
+const weeklyRefreshPage=shallowRef<NodeOption[]>()
 const weeklyDemand=computed(()=>{
- const nodes=w.page.value!=='home'||!usesWeeklyHistory.value?[]:qualityGate.value==='response'?w.proxyNodes.value:weeklyColumn.value?baseVisibleNodes.value:pageNodes.value
- return new Map(nodes.map(node=>[weeklyHistoryKey(node),node]))
+ const nodes=w.page.value!=='home'||!usesWeeklyHistory.value?[]:qualityGate.value==='response'?w.proxyNodes.value:weeklyFullScope.value?baseVisibleNodes.value:weeklyRefreshPage.value===pageNodes.value?pageNodes.value:rowWindow.rendered.value
+ const ordered=(weeklyFullScope.value||nodes===weeklyRefreshPage.value)&&nodes.length?[...rowWindow.rendered.value.filter(n=>nodes.includes(n)),...nodes]:nodes
+ return new Map(ordered.map(node=>[weeklyHistoryKey(node),node]))
 })
 const weeklyProgress=computed(()=>{
  let processed=0,failed=0
@@ -243,7 +284,7 @@ const weeklyProgress=computed(()=>{
   if(weeklyRead(id))processed++
   if(weeklyErrors.value[id])failed++
  }
- return {full:weeklyFullScope.value,total:weeklyDemand.value.size,processed,failed,until:weeklyUntil.value}
+ return {full:weeklyFullScope.value||weeklyRefreshPage.value===pageNodes.value,total:weeklyDemand.value.size,processed,failed,until:weeklyUntil.value}
 })
 let weeklyGeneration=0
 let weeklyWaiting=new Map<string,NodeOption>()
@@ -295,7 +336,8 @@ function scheduleWeeklyReads(demand:Map<string,NodeOption>){
  weeklyWaiting=new Map([...demand].filter(([id])=>!weeklyRead(id)&&!pendingWeeklyStats[id]&&!pendingWeeklyErrors[id]&&weeklyInFlight.get(id)!==weeklyGeneration))
  fillWeeklySlots()
 }
-function refreshWeekly(){
+function refreshWeekly(fullPage=true){
+ weeklyRefreshPage.value=fullPage?pageNodes.value:undefined
  weeklyGeneration++
  clearWeeklyBuffer()
  weeklyUntil.value=new Date().toISOString()
@@ -304,7 +346,12 @@ function refreshWeekly(){
  scheduleWeeklyReads(weeklyDemand.value)
 }
 watch(weeklyDemand,scheduleWeeklyReads,{immediate:true,flush:'post'})
-watch(()=>w.busy.value,(busy,previous)=>{if(previous&&!busy){monitorFetchedAt.clear();refreshWeekly()}})
+let lastReadSave=savedQualityVersion.value
+watch([()=>w.busy.value,savedQualityVersion],([busy,version],[previous])=>{
+ if(busy||!previous&&version===lastReadSave)return
+ lastReadSave=version
+ monitorGeneration++;monitorFetchedAt.clear();refreshWeekly(false);readMonitor()
+})
 
 const hoverTarget=ref(w.displayTarget.value),hoverService=ref(''),servicePage=ref(1),servicesPerPage=computed(()=>w.project.value==='service'?12:3)
 const inlineHistorySource=computed(()=>{
@@ -404,25 +451,66 @@ function httpPoints(n:NodeOption,id=''){return presentation.http(n,id)}
 function monitorPoints(n:NodeOption){return presentation.monitor(n)}
 function rowPoints(n:NodeOption,p:Project){return p==='latency'?sitePoints(n,w.displayTarget.value):p==='service'?presentation.services(n):presentation.points(n,p,w.displayTarget.value)}
 function sitePoints(n:NodeOption,target:string){return presentation.site(n,target)}
-watch([pageNodes,hoverNode],([nodes,hover])=>presentation.retain(hover?[...nodes,hover]:nodes),{immediate:true,flush:'sync'})
+watch([rowWindow.rendered,hoverNode],([nodes,hover])=>presentation.retain(hover?[...nodes,hover]:nodes),{immediate:true,flush:'sync'})
 watch(hoverPoints,list=>{const old=activeRound.value;if(!old||inlineTab.value!=='round')return;const updated=list.find(p=>p.id===old.id&&p.source===old.source);if(updated)activeRound.value=updated;else if(!keepOpen.value)closeHover()},{flush:'post'})
-const monitorFetchedAt=new Map<string,number>()
+const monitorFetchedAt=shallowReactive(new Map<string,number>())
 const MONITOR_CACHE_MS=20_000
-async function readMonitor(force=false){
-  void w.loadMeasurementRounds(pageNodes.value)
-  const generation=++monitorGeneration,list=pageNodes.value,project=w.project.value,now=Date.now(),until=new Date(now).toISOString(),since=new Date(now-w.hours.value*3600000).toISOString()
-  const queries=[...(project==='latency'||project==='combined'?[{probeType:'rtt',target:undefined}]:[]),...(project==='service'||project==='combined'?monitorHTTPServices:[])]
-  for(const n of list)for(const q of queries){
-    const cacheKey=`${w.hours.value}|${q.probeType}|${key(n)}|${n.config_revision_key}`
-    if(!force&&now-(monitorFetchedAt.get(cacheKey)||0)<MONITOR_CACHE_MS)continue
-    try{
-      const result=await api.monitorSamples({profile_id:n.profile_id,node_identity_key:n.node_identity_key,config_revision_key:n.config_revision_key,probe_type:q.probeType,target:q.target,since,until,limit:q.probeType==='rtt'?480:80,order_desc:true})
-      if(generation!==monitorGeneration)return
-      monitorFetchedAt.set(cacheKey,Date.now())
-      if(q.probeType==='rtt'){if(!sameHistoryRecords(monitorData.value[key(n)],result.items||[]))monitorData.value[key(n)]=result.items||[];delete monitorErrors.value[key(n)]}
-      else{if(!sameHistoryRecords((monitorHTTPData.value[key(n)]||[]).filter(s=>s.probe_type===q.probeType),result.items||[]))monitorHTTPData.value[key(n)]=[...(monitorHTTPData.value[key(n)]||[]).filter(s=>s.probe_type!==q.probeType),...(result.items||[])];delete monitorHTTPErrors.value[key(n)+':'+q.probeType]}
-    }catch(e){if(generation!==monitorGeneration)return;monitorFetchedAt.delete(cacheKey);const message=e instanceof Error?e.message:'监测记录读取失败';if(q.probeType==='rtt')monitorErrors.value[key(n)]=message;else monitorHTTPErrors.value[key(n)+':'+q.probeType]=message}
+type MonitorQuery={probeType:string;target:string|undefined}
+type MonitorJob={n:NodeOption;q:MonitorQuery;cacheKey:string;generation:number;since:string;until:string}
+let monitorQueue:MonitorJob[]=[]
+let monitoring=false,activeMonitor=''
+async function drainMonitor(){
+ if(monitoring)return
+ monitoring=true
+ try{
+  while(atHome.value&&monitorQueue.length){
+   const {n,q,cacheKey,generation,since,until}=monitorQueue.shift()!
+   activeMonitor=cacheKey
+   const id=key(n)
+   try{
+    const result=await api.monitorSamples({profile_id:n.profile_id,node_identity_key:n.node_identity_key,config_revision_key:n.config_revision_key,probe_type:q.probeType,target:q.target,since,until,limit:q.probeType==='rtt'?480:80,order_desc:true})
+    if(generation!==monitorGeneration)continue
+    monitorFetchedAt.set(cacheKey,Date.now())
+    const rows=result.items||[]
+    if(q.probeType==='rtt'){
+     if(!sameHistoryRecords(monitorData.value[id],rows))monitorData.value[id]=rows
+     delete monitorErrors.value[id]
+    }else{
+     const previous=monitorHTTPData.value[id]||[]
+     if(!sameHistoryRecords(previous.filter(s=>s.probe_type===q.probeType),rows))monitorHTTPData.value[id]=[...previous.filter(s=>s.probe_type!==q.probeType),...rows]
+     delete monitorHTTPErrors.value[id+':'+q.probeType]
+    }
+   }catch(e){
+    if(generation!==monitorGeneration)continue
+    monitorFetchedAt.delete(cacheKey)
+    const message=e instanceof Error?e.message:'监测记录读取失败'
+    if(q.probeType==='rtt')monitorErrors.value[id]=message
+    else monitorHTTPErrors.value[id+':'+q.probeType]=message
+   }
   }
+ }finally{activeMonitor='';monitoring=false}
+}
+function monitorKey(n:NodeOption,q:MonitorQuery){return JSON.stringify([monitorGeneration,w.hours.value,key(n),q.probeType,q.target])}
+function historyPlaceholder(n:NodeOption,kind:Exclude<Project,'combined'>){
+ const error=w.historyReadError(n,kind)
+ if(error||qualityErrors.value[key(n)]||kind==='latency'&&monitorErrors.value[key(n)])return '读取失败'
+ if(!w.historyReadStarted(n,kind)||!qualityData.value[key(n)])return '读取中'
+ if(kind==='latency'&&!monitorFetchedAt.has(monitorKey(n,{probeType:'rtt',target:undefined})))return '读取中'
+ if(!qualityData.value[key(n)]!.reads[kind].complete)return '记录未读全'
+ return ''
+}
+function readMonitor(force=false){
+ monitorQueue=[]
+ if(!atHome.value)return
+ const now=Date.now(),until=new Date(now).toISOString(),since=new Date(now-w.hours.value*3600000).toISOString()
+ const project=w.project.value
+ const queries:MonitorQuery[]=[...(project==='latency'||project==='combined'?[{probeType:'rtt',target:undefined}]:[]),...(project==='service'||project==='combined'?monitorHTTPServices:[])]
+ for(const n of rowWindow.rendered.value)for(const q of queries){
+  const cacheKey=monitorKey(n,q)
+  if(cacheKey===activeMonitor||!force&&monitorFetchedAt.has(cacheKey)&&now-monitorFetchedAt.get(cacheKey)!<MONITOR_CACHE_MS)continue
+  monitorQueue.push({n,q,cacheKey,generation:monitorGeneration,since,until})
+ }
+ void drainMonitor()
 }
 
 function keepRound(){clearTimeout(hoverTimer)}
@@ -433,24 +521,42 @@ function openRound(n:NodeOption,p:Project,point:TrendPoint,target=w.displayTarge
 function expandHistory(){keepRound();keepOpen.value=true;inlineTab.value='history'}
 watch([()=>w.search.value,()=>w.region.value,()=>w.subscription.value,()=>w.airportFilter.value,()=>w.sort.value,()=>w.priorityAirportId.value,()=>w.selectedAirportIds.value],()=>{currentPage.value=1;closeHover()},{deep:true})
 watch(()=>w.hours.value,()=>{presentation.clear();monitorGeneration++;monitorFetchedAt.clear();monitorData.value={};monitorErrors.value={};monitorHTTPData.value={};monitorHTTPErrors.value={}});watch(totalPages,count=>currentPage.value=Math.min(currentPage.value,count))
-watch([pageNodes,qualityView,qualityScopeKey],([nodes,quick,scope],[,,previousScope])=>{
- if(previousScope!==undefined&&scope!==previousScope){resetQualityState();qualityLoading.value=false
-  if((quick||modeQualityNeedsAll()||metricHeader.value)&&w.page.value==='home')void readCurrentQuality()
-  return
- }
- if((quick||siteSort.value!=='existing'||siteGate.value!=='all')&&w.page.value==='home')void readQualityNodes(nodes)
+watch([rowWindow.rendered,qualityView,qualityScopeKey,atHome],([nodes,quick,scope,home],[,,previousScope])=>{
+ if(previousScope!==undefined&&scope!==previousScope){resetQualityState();qualityLoading.value=false}
+ if(!home)return
+ if(modeQualityNeedsAll()||metricHeader.value){void readCurrentQuality();return}
+ if(quick)void readQualityNodes(nodes,false,()=>atHome.value&&rowWindow.rendered.value===nodes)
 },{immediate:true})
-watch(()=>w.hours.value,()=>{if(qualityView.value||modeQualityNeedsAll()||metricHeader.value)void readCurrentQuality([],true);else{resetQualityState();qualityCutoff.value=new Date().toISOString()}})
-watch([pageNodes,()=>w.project.value,()=>w.hours.value],()=>{if(w.page.value==='home'){void w.ensureHistory(pageNodes.value);void readMonitor()}},{immediate:true})
-watch(()=>w.page.value,p=>{if(p==='home'){void w.ensureHistory(pageNodes.value);void readMonitor();if(qualityView.value||modeQualityNeedsAll()||metricHeader.value)void readCurrentQuality()}else{closeHover();monitorFetchedAt.clear();presentation.clear()}})
+watch(()=>w.hours.value,()=>{if(atHome.value&&(qualityView.value||modeQualityNeedsAll()||metricHeader.value))void readCurrentQuality([],true);else{resetQualityState();qualityCutoff.value=new Date().toISOString()}})
+// Share the workspace's batch and revision caches. On a fast scroll only the
+// current small batch finishes before the newest window takes over.
+let historyDemand:NodeOption[]=[]
+let historyProject=w.project.value,readingWindow=false
+async function readWindowHistory(nodes:NodeOption[]){
+ historyDemand=[...nodes]
+ historyProject=w.project.value
+ if(readingWindow)return
+ readingWindow=true
+ try{
+  while(atHome.value&&historyDemand.length){
+   const batch=historyDemand.splice(0,8)
+   await Promise.all([w.ensureHistory(batch,[historyProject]),w.loadMeasurementRounds(batch)])
+  }
+ }finally{readingWindow=false}
+}
+watch([rowWindow.rendered,()=>w.project.value,()=>w.hours.value,atHome],([nodes,,,home])=>{
+ if(!home){historyDemand=[];monitorQueue=[];closeHover();return}
+ void readWindowHistory(nodes)
+ readMonitor()
+},{immediate:true})
 watch(()=>w.serviceIds.value,closeHover,{deep:true})
 watch(()=>w.displayServiceIds.value,()=>{servicePage.value=1;closeHover()},{deep:true})
 watch(servicePage,closeHover)
 watch(servicePages,count=>servicePage.value=Math.min(servicePage.value,count))
 watch([()=>w.project.value,()=>w.hours.value,currentPage],closeHover)
 watch(()=>w.displayTarget.value,()=>{if(keepOpen.value&&hoverNode.value){activeRound.value=null;inlineTab.value='history'}else closeHover()})
-provide(homeModelKey,{refreshWeekly,weeklyStats,weeklyErrors,weeklyProgress,weeklyReady,headerSort,headerSortReady,headerSortNote,sortHeader,compareOpen,compareTarget,compareNodes:qualityCompareNodes,compareCompatible,comparisonDownloadStatus,closeComparison,servicePoints:(n:NodeOption,id:string)=>presentation.points(n,'service',w.displayTarget.value,id),hiddenSelectedCount,qualityFiltersPending,monitorData,monitorErrors,monitorHTTPErrors,httpPoints,visibleServices,servicePage,servicePages,servicesPerPage,chosen,filterProfiles,protocolChoices,protocolFilter,qualityGate,qualitySort,qualityLoading,qualityErrors,qualityCutoff,allQualityReady,readQualityNodes,siteSummaries,pageSize,setPageSize,pageNodes,visibleNodes,runNodes,currentPage,totalPages,picker,filterRegions,qualityData,nodeActivities,displayServices,sourceLabel,metricPoint,latestLatencyRound,latencyRowPoint,rowVerdict,siteMetric,siteContext,siteReason,sitePoints,rowPoints,downloadMetric,downloadMetricTone,downloadMetricContext,serviceMetric,serviceTone,shownService,showService,showServiceEvidence,hoverNode,hoverMode,hoverTarget,hoverService,hoverPoints,activeRound,inlineTab,inlineHistorySource,keepOpen,inspectRound,openRound,leaveRound,keepRound,closeHover,expandHistory,openComparison,openCombinedPlan,runLabel})
-onMounted(()=>monitorTimer=setInterval(()=>{if(w.page.value==='home'&&document.visibilityState==='visible')void readMonitor(true)},30000));onBeforeUnmount(()=>{weeklyGeneration++;weeklyWaiting.clear();clearWeeklyBuffer();qualityGeneration++;clearQualityBuffer();latestServiceCache.clear();monitorFetchedAt.clear();presentation.clear();monitorGeneration++;clearTimeout(hoverTimer);clearInterval(monitorTimer)})
+provide(homeModelKey,{refreshQuality:()=>readCurrentQuality([],true),historyPlaceholder,rowWindow,refreshWeekly,weeklyStats,weeklyErrors,weeklyProgress,weeklyReady,headerSort,headerSortReady,headerSortNote,sortHeader,compareOpen,compareTarget,compareNodes:qualityCompareNodes,compareCompatible,comparisonDownloadStatus,closeComparison,servicePoints:(n:NodeOption,id:string)=>presentation.points(n,'service',w.displayTarget.value,id),hiddenSelectedCount,qualityFiltersPending,monitorData,monitorErrors,monitorHTTPErrors,httpPoints,visibleServices,servicePage,servicePages,servicesPerPage,chosen,filterProfiles,protocolChoices,protocolFilter,qualityGate,qualitySort,qualityLoading,qualityErrors,qualityCutoff,allQualityReady,readQualityNodes,siteSummaries,pageSize,setPageSize,pageNodes,visibleNodes,runNodes,currentPage,totalPages,picker,filterRegions,qualityData,nodeActivities,displayServices,sourceLabel,metricPoint,latestLatencyRound,latencyRowPoint,rowVerdict,siteMetric,siteContext,siteReason,sitePoints,rowPoints,downloadMetric,downloadMetricTone,downloadMetricContext,serviceMetric,serviceTone,shownService,showService,showServiceEvidence,hoverNode,hoverMode,hoverTarget,hoverService,hoverPoints,activeRound,inlineTab,inlineHistorySource,keepOpen,inspectRound,openRound,leaveRound,keepRound,closeHover,expandHistory,openComparison,openCombinedPlan,runLabel})
+onMounted(()=>monitorTimer=setInterval(()=>{if(w.page.value==='home'&&document.visibilityState==='visible'){readMonitor(true);void readWindowHistory(rowWindow.rendered.value)}},30000));onBeforeUnmount(()=>{weeklyGeneration++;weeklyWaiting.clear();clearWeeklyBuffer();qualityGeneration++;clearQualityBuffer();latestServiceCache.clear();historyDemand=[];monitorQueue=[];monitorFetchedAt.clear();presentation.clear();monitorGeneration++;clearTimeout(hoverTimer);clearInterval(monitorTimer)})
 </script>
 <template>
   <section class="home-view">
