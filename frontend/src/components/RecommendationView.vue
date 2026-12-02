@@ -6,7 +6,7 @@ import {date,isNotice,key,scope,type NodeOption} from '../domain'
 import {type QualityEvidence} from '../nodeQuality'
 import {recommendationHistory} from '../recommendationHistory'
 import {candidateDiff,countRiskExcluded,isRecommendation,purposes,recommend,recommendationRegion,recommendationRegions,recommendationService,recommendationServices,type Purpose,type RecommendationRiskPolicy,type ServicePurpose,type Candidate} from '../recommendations'
-import {nodeDisplayName,nodeRegionLabel,regionBadgeClass} from '../nodePresentation'
+import {nodeDisplayName,nodeRegionLabel,nodeSourceIndex,regionBadgeClass} from '../nodePresentation'
 import UiSelect from './UiSelect.vue'
 
 const w=useWorkspace(),loading=ref(false),error=ref(''),data=shallowRef<Record<string,QualityEvidence>>({}),readAt=ref('')
@@ -32,7 +32,10 @@ const activePurpose=ref<Purpose>('daily'),selectedServices=ref<Partial<Record<Se
 const isServicePurpose=(purpose:Purpose):purpose is ServicePurpose=>purpose==='ai'||purpose==='streaming'
 const serviceOptions=computed(()=>isServicePurpose(activePurpose.value)?recommendationServices(w.catalog.value,activePurpose.value):[])
 const activeService=computed(()=>isServicePurpose(activePurpose.value)?recommendationService(serviceOptions.value,activePurpose.value,selectedServices.value[activePurpose.value]):undefined)
-const results=computed(()=>recommend(scopedNodes.value,data.value,w.catalog.value,selectedServices.value,{riskPolicy:riskPolicy.value}))
+const knownSources=computed(()=>nodeSourceIndex(w.airports.value))
+const results=computed(()=>recommend(scopedNodes.value,data.value,w.catalog.value,selectedServices.value,{
+ riskPolicy:riskPolicy.value,airportId:n=>knownSources.value.get(n.profile_id)?.airportId,
+}))
 const riskExcludedCount=computed(()=>countRiskExcluded(scopedNodes.value,data.value,riskPolicy.value))
 const regions=computed(()=>recommendationRegions(scopedNodes.value).map(code=>{
  const regionNodes=scopedNodes.value.filter(n=>recommendationRegion(n)===code)
@@ -60,13 +63,13 @@ function candidateHero(candidate:Candidate){
 const standards:Record<Purpose,string>={
  daily:'优先采用同条件四站综合（Cloudflare / Google / GitHub / Apple）记录，兼容单站历史。存在完全不通站点的线路不会作为推荐；其余按响应率、中位延迟与波动排序。',
  download:'优先使用速度已稳定的读数，其次用完整定量测速。同条件下速度高的优先。',
- ai:'所选 AI 服务最近一次检测通过（默认优先 Gemini）。条件相同时，通过次数多的优先，其次看最近检测时间。',
+ ai:'默认查看 Antigravity。最近一轮业务判据通过即可入选。同配置、同条件的历史出现明确拒绝或未确认时降低优先级，再比较本轮已确认的采样量。单次通过也可选。',
  streaming:'所选流媒体或地区解锁（含 Netflix、TikTok、DLsite 与日本服务）最近一次探针通过。条件相同时，通过次数多的优先，其次看最近检测时间。',
 }
 const missing:Record<Purpose,string>={
  daily:'缺少足够的延迟响应记录（至少 5 次成功采样）',
  download:'暂无有效下载读数',
- ai:'暂无所选服务的通过记录',
+ ai:'近 7 天缺少最近一轮业务通过的证据',
  streaming:'暂无所选服务的解锁记录',
 }
 const configurationNote:Record<Candidate['configuration'],string>={
@@ -142,7 +145,7 @@ function openRegionPlan(region:{nodes:NodeOption[]}){
 function secondPickNote(picks:Candidate[],index:number){
  if(!index||picks.length<2)return ''
  const first=picks[0]!,second=picks[index]!
- if(second.condition!==first.condition)return '检测条件不同'
+ if(activePurpose.value!=='ai'&&second.condition!==first.condition)return '检测条件不同'
  return candidateDiff(first,second,activePurpose.value)
 }
 watch(historyScope,()=>void refresh(),{immediate:true})
@@ -207,7 +210,8 @@ watch(historyScope,()=>void refresh(),{immediate:true})
      </div>
      <details class="recommendation-method">
       <summary>选线规则说明</summary>
-      <p>地区按节点标注分组。每区优先用当前配置的证据。延迟和下载优先采用已核验出口的记录。按同条件组比较，覆盖不同线路较多的组优先，同数时取记录较新的组。次选优先沿用首选的检测条件。导出使用已推荐线路的当前配置。</p>
+      <p v-if="activePurpose==='ai'">地区按节点标注分组。采样量相同时优先有逐次记录的线路。Google 地区与 CF 出口分别比较，业务证据相当时优先重复观察一致的线路，再看通过轮数和时间。次选取另一条线路，同等证据优先同条件、不同机场，再参考 CF 当时所见的出口是否不同。旧配置仅供查看。</p>
+      <p v-else>地区按节点标注分组。每区优先用当前配置的证据。延迟和下载优先采用已核验出口的记录。按同条件组比较，覆盖不同线路较多的组优先，同数时取记录较新的组。次选优先沿用首选的检测条件。导出使用已推荐线路的当前配置。</p>
      </details>
     </div>
    </div>
@@ -246,7 +250,7 @@ watch(historyScope,()=>void refresh(),{immediate:true})
           <small v-else-if="candidate.purity.singleFallback" class="candidate-rep-note">仅单站返回 · 谨慎参考</small>
          </div>
          <div class="candidate-foot">
-          <small>{{candidate.count}} {{activePurpose==='daily'?'次采样':isServicePurpose(activePurpose)?'次规则通过':'次同条件读数'}} · 最近 {{date(candidate.at)}}<template v-if="secondPickNote(region.picks,index)"> · <em>{{secondPickNote(region.picks,index)}}</em></template></small>
+          <small><template v-if="activePurpose!=='ai'">{{candidate.count}} {{activePurpose==='daily'?'次采样':isServicePurpose(activePurpose)?'次规则通过':'次同条件读数'}} · </template>最近 {{date(candidate.at)}}<template v-if="secondPickNote(region.picks,index)"> · <em>{{secondPickNote(region.picks,index)}}</em></template></small>
           <div class="candidate-actions">
            <button class="candidate-btn" @click="inspect(candidate)">查看记录</button>
            <button class="candidate-btn" @click="openInWorkbench(candidate.node)">在线路查看</button>
@@ -259,6 +263,16 @@ watch(historyScope,()=>void refresh(),{immediate:true})
       </div>
      </section>
     </div>
+
+    <details v-if="activePurpose==='ai'&&results.aiObservations.length" :open="!results.ai.length" class="ai-observations">
+     <summary>最近一轮未确认业务通过的线路（{{results.aiObservations.length}}）</summary>
+     <div v-for="candidate in results.aiObservations" :key="key(candidate.node)">
+      <strong>{{nodeRegionLabel(candidate.region)}} · {{nodeDisplayName(candidate.node)}}</strong>
+      <p>{{candidate.basis}}</p>
+      <small>{{candidateSource(candidate.node)}} · {{date(candidate.at)}} {{configurationNote[candidate.configuration]}}</small>
+      <button class="candidate-btn" @click="inspect(candidate)">查看记录</button>
+     </div>
+    </details>
 
     <div v-if="emptyRegions.length" class="empty-regions-block">
      <header class="empty-regions-head">
@@ -288,6 +302,11 @@ watch(historyScope,()=>void refresh(),{immediate:true})
 </template>
 
 <style scoped>
+.ai-observations{margin:12px 0;color:var(--cst-muted);font-size:13px}
+.ai-observations summary{cursor:pointer;color:var(--cst-text)}
+.ai-observations>div{padding:10px 0;border-bottom:1px solid var(--cst-line)}
+.ai-observations p{margin:4px 0}
+.ai-observations button{margin-inline-start:8px}
 .recommendation-page .page-header p{font-size:13px}
 .recommendation-empty{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px}
 .recommendation-hero-card{padding:18px 20px;border:1px solid var(--cst-line);border-radius:var(--cst-radius);background:var(--cst-panel);box-shadow:var(--cst-shadow-xs);margin-bottom:20px;display:grid;gap:14px}

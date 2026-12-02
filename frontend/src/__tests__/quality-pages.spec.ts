@@ -92,6 +92,32 @@ it('opens the actual recommended service scope when an unrelated latency record 
  wrapper.unmount();w.nodes.value=nodes
 })
 
+it('shows the chosen AI service, evidence for its pick and the saved reason for a non-pick',async()=>{
+ const at='2026-12-02T00:00:00Z'
+ w.catalog.value=[{service_id:'gemini_unlock',category:'AI',name:'Gemini',result_kind:'unlock'},
+  {service_id:'antigravity',category:'AI',name:'Antigravity',result_kind:'account_availability'}]
+ const data:Record<string,QualityEvidence>={}
+ for(const [i,n] of nodes.entries()){
+  const attempt:Attempt={...n,service_id:'antigravity',attempt_id:n.node_key,request_id:'fixture',requested_at:at,
+   execution_state:'completed',persistence_state:'saved',rule:{service_id:'antigravity',target_url:'https://example.invalid',rule_version:7,drift_samples:1},
+   result:{outcome:i?'timed_out':'matched',bytes_read:0,finished_at:at,details:{sample_planned:'1',sample_total:'1',sample_success:i?'0':'1'}}}
+  data[key(n)]={tests:[],monitor:[],downloads:[],services:[attempt],since:at,until:at,complete:true,
+   reads:{latency:{complete:true},monitor:{complete:true},download:{complete:true},service:{complete:true}}}
+ }
+ vi.mocked(readQualityBatch).mockResolvedValueOnce(data)
+ const wrapper=mount(RecommendationView,{global});await flushPromises()
+ await wrapper.get('.recommendation-tabs button:nth-child(3)').trigger('click')
+ expect(wrapper.get('.recommendation-service select').element).toHaveProperty('value','antigravity')
+ expect(wrapper.get('.region-candidate').text()).toContain('模型回答判据通过 · 1/1 次通过 · 单次采样')
+ expect(wrapper.get('.ai-observations').text()).toContain('超时')
+ await wrapper.get('.ai-observations button').trigger('click')
+ expect(w.inspectNode.value).toMatchObject({...scope(nodes[1]),historyServiceId:'antigravity'})
+ await wrapper.get('.recommendation-service select').setValue('gemini_unlock')
+ expect(wrapper.find('.ai-observations').exists()).toBe(false)
+ expect(wrapper.find('.region-candidate').exists()).toBe(false)
+ wrapper.unmount()
+})
+
 it('shows an alternate with different conditions and exports picks without the regional reference',async()=>{
  const at='2026-11-18T00:00:00Z'
  const first={...nodes[0],display_name:'First',type:'ss'}

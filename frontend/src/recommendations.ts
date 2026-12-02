@@ -5,11 +5,12 @@ import {nodeRegion,nodeRegionLabel} from './nodePresentation'
 import {downloadGroup,serviceComparisonGroup,serviceIsProfile,servicePassed} from './sharedResults'
 import {unlockResult} from './unlock'
 import {exitLanding,type ReputationSourceItem} from './exitLanding'
+import {aiHistory,aiRound,type AiEvidence} from './aiRecommendationEvidence'
 export const purposes=[{id:'streaming',name:'流媒体与解锁'},{id:'ai',name:'AI'},{id:'download',name:'下载'},{id:'daily',name:'日常'}] as const
 export type Purpose=typeof purposes[number]['id']
 export type ServicePurpose=Extract<Purpose,'ai'|'streaming'>
 export type RecommendationRiskPolicy='all'|'avoid_risky'|'verified_clean'
-export interface RecommendOptions {riskPolicy?:RecommendationRiskPolicy}
+export interface RecommendOptions {riskPolicy?:RecommendationRiskPolicy;airportId?:(node:NodeOption)=>string|undefined}
 export interface CfChallengeHint {
  tone:'good'|'warn'|'bad';label:string;detail:string
 }
@@ -23,6 +24,7 @@ export interface Candidate {
  comparable?:boolean;responseRate?:number;jitter?:number;downloadKind?:'stable'|'full'|'partial'
  siteCount?:number;respondingSites?:number;blockedSites?:string[];cfChallenge?:CfChallengeHint;purity?:PurityHint
  inspectionScope?:NodeScope;inspectionServiceId?:string;inspectionTargetId?:string;configuration:'current'|'historical'|'mixed'|'unknown'
+ aiEvidence?:AiEvidence;aiObservation?:boolean;airportId?:string
 }
 export function recommendationRegion(node:NodeOption){
  const code=nodeRegion(node)
@@ -36,11 +38,11 @@ export function recommendationServices(catalog:ServiceRule[],purpose:ServicePurp
  return catalog.filter(rule=>!rule.superseded_by&&rule.result_kind!=='endpoint_reachability'&&!serviceIsProfile(undefined,rule.service_id)&&!['exit_profile','ip_quality'].includes(rule.result_kind||'')&&category.test(rule.category))
 }
 export function recommendationService(options:ServiceRule[],purpose:ServicePurpose,selected?:string){
- const preferred=purpose==='ai'?'gemini_unlock':'netflix_unlock'
- return options.find(rule=>rule.service_id===selected)||options.find(rule=>rule.service_id===preferred)||options[0]
+ const preferred=purpose==='ai'?['antigravity','gemini_unlock']:['netflix_unlock']
+ return options.find(rule=>rule.service_id===selected)||preferred.map(id=>options.find(rule=>rule.service_id===id)).find(Boolean)||options[0]
 }
 export function isRecommendation(candidate:Candidate){
- return candidate.configuration==='current'&&candidate.downloadKind!=='partial'&&!(candidate.blockedSites&&candidate.blockedSites.length)
+ return candidate.configuration==='current'&&!candidate.aiObservation&&candidate.downloadKind!=='partial'&&!(candidate.blockedSites&&candidate.blockedSites.length)
 }
 interface EvidenceSource {record:NodeScope;at:string;serviceId?:string}
 // Bind navigation to the evidence used for this purpose, never to a timestamp
@@ -171,7 +173,29 @@ function dailyCandidate(node:NodeOption,e:QualityEvidence,region:string,cfChalle
  }
 }
 
+function distinctCfObservations(first:Candidate,second:Candidate){
+ const a=first.aiEvidence?.latestIPs,b=second.aiEvidence?.latestIPs
+ return !!a?.length && !!b?.length && !a.some(ip=>b.includes(ip))
+}
+
 export function candidateDiff(first:Candidate,second:Candidate,purpose:Purpose){
+ if(purpose==='ai' && first.aiEvidence && second.aiEvidence){
+  const a=first.aiEvidence,b=second.aiEvidence
+  const reasons:string[]=[]
+  if(a.confirmedRate>b.confirmedRate)reasons.push('次选有较高比例的明确拒绝轮次')
+  else if(a.coverage>b.coverage)reasons.push('次选有较高比例的未确认轮次')
+  else if(a.samples>b.samples)reasons.push('次选本轮确认的采样较少')
+  else if(a.detailed&&!b.detailed)reasons.push('次选仅有汇总记录')
+  else if(!a.regionDrift&&b.regionDrift)reasons.push('次选观察到 Google 地区漂移')
+  else if(!a.ipDrift&&b.ipDrift)reasons.push('次选观察到 CF 出口 IP 漂移')
+  else if(a.repeatedRegion&&!b.repeatedRegion)reasons.push('次选缺少重复的 Google 地区观察')
+  else if(a.repeatedIP&&!b.repeatedIP)reasons.push('次选缺少重复的 CF 出口观察')
+  else if(a.passed>b.passed)reasons.push('次选已通过的轮次较少')
+  if(first.condition!==second.condition)reasons.push('检测条件不同')
+  if(first.airportId&&second.airportId&&first.airportId!==second.airportId)reasons.push('不同机场')
+  if(distinctCfObservations(first,second))reasons.push('本轮 CF 观察到的出口不同')
+  return reasons.join(' · ')||(observedTime(first.at)>observedTime(second.at)?'次选最近通过较早':'两条线路的业务通过证据相近')
+ }
  if(second.condition!==first.condition)return ''
  if(purpose==='daily'){
   const rateDiff=Math.round((first.responseRate??0)-(second.responseRate??0))
@@ -228,6 +252,57 @@ function regionalPicks(list:Candidate[],compare=bySpeed){
  })
 }
 
+function aiRegionalPicks(list:Candidate[]){
+ const regions=new Map<string,Candidate[]>()
+ for(const c of list){
+  const group=regions.get(c.region)||[]
+  group.push(c)
+  regions.set(c.region,group)
+ }
+ const compareEvidence=(a:Candidate,b:Candidate)=>{
+  const x=a.aiEvidence!,y=b.aiEvidence!
+  return y.confirmedRate-x.confirmedRate || y.coverage-x.coverage || y.samples-x.samples || Number(y.detailed)-Number(x.detailed) ||
+   Number(x.regionDrift)-Number(y.regionDrift) || Number(x.ipDrift)-Number(y.ipDrift) ||
+   Number(y.repeatedRegion)-Number(x.repeatedRegion) || Number(y.repeatedIP)-Number(x.repeatedIP) || y.passed-x.passed
+ }
+ const newest=(a:Candidate,b:Candidate)=>observedTime(b.at)-observedTime(a.at)||key(a.node).localeCompare(key(b.node))
+ return [...regions.values()].flatMap(group=>{
+  const eligible=group.filter(isRecommendation)
+  const first=(eligible.length?eligible:group).sort((a,b)=>compareEvidence(a,b)||newest(a,b))[0]!
+  if(!isRecommendation(first))return [first]
+  const differentAirport=(c:Candidate)=>Number(!!first.airportId && !!c.airportId && first.airportId!==c.airportId)
+  const backup=eligible.filter(c=>distinctNode(c)!==distinctNode(first)).sort((a,b)=>
+   compareEvidence(a,b)||Number(b.condition===first.condition)-Number(a.condition===first.condition)||
+   differentAirport(b)-differentAirport(a)||Number(distinctCfObservations(first,b))-Number(distinctCfObservations(first,a))||newest(a,b))[0]
+  return backup?[first,backup]:[first]
+ })
+}
+
+function aiCandidate(node:NodeOption,saved:Attempt[],rule:ServiceRule,region:string):Candidate|undefined{
+ const history=saved.filter(a=>serviceID(a)===rule.service_id && (!a.profile_id || a.profile_id===node.profile_id))
+ const sameScope=(a:Attempt,s:NodeScope)=>a.profile_id===s.profile_id && a.node_key===s.node_key &&
+  a.node_identity_key===s.node_identity_key && a.config_revision_key===s.config_revision_key
+ const current=history.filter(a=>sameScope(a,node))
+ const pool=current.length?current:history
+ let recent=latestServices(pool)[0]
+ if(!recent)return
+ const at=attemptObservedAt(recent)
+ if(!at)return
+ // A simultaneous refusal or unknown cannot be hidden by a passing row.
+ const tied=pool.filter(a=>observedTime(attemptObservedAt(a))===observedTime(at))
+ recent=tied.find(a=>aiRound(a,rule).verdict!=='pass')||recent
+ const conditionFor=(a:Attempt)=>serviceComparisonGroup([a.service_id?a:{...a,service_id:rule.service_id}],[rule.service_id]).key
+ const condition=conditionFor(recent)
+ const scoped=pool.filter(a=>sameScope(a,recent) && !!attemptObservedAt(a))
+ const comparable=scoped.filter(a=>conditionFor(a)===condition)
+ const latest=aiRound(recent,rule)
+ const evidence=aiHistory(comparable.map(a=>a===recent?latest:aiRound(a,rule)),latest,rule)
+ const otherConditions=scoped.length-comparable.length
+ const basis=evidence.basis+(otherConditions?` · 另有 ${otherConditions} 轮检测条件不同`:'')
+ return {...provenance(node,[{record:recent,at,serviceId:rule.service_id}]),node,region,condition,at,
+  aiEvidence:evidence,aiObservation:latest.verdict!=='pass',score:evidence.passed,count:evidence.passed,basis}
+}
+
 export function matchesRiskPolicy(policy:RecommendationRiskPolicy,purity?:PurityHint,cfChallenge?:CfChallengeHint):boolean{
  if(policy==='all')return true
  if(policy==='avoid_risky'){
@@ -250,8 +325,9 @@ export function countRiskExcluded(nodes:NodeOption[],data:Record<string,QualityE
  return excluded
 }
 
-export function recommend(nodes:NodeOption[],data:Record<string,QualityEvidence>,catalog:ServiceRule[],selected:Partial<Record<ServicePurpose,string>>={},options:RecommendOptions={}):Record<Purpose,Candidate[]>{
+export function recommend(nodes:NodeOption[],data:Record<string,QualityEvidence>,catalog:ServiceRule[],selected:Partial<Record<ServicePurpose,string>>={},options:RecommendOptions={}){
  const lists:Record<Purpose,Candidate[]>={streaming:[],ai:[],download:[],daily:[]}
+ const aiObservations:Candidate[]=[]
  const servicePurposes=['ai','streaming'] as const
  const wanted=servicePurposes.map(purpose=>({purpose,rule:recommendationService(recommendationServices(catalog,purpose),purpose,selected[purpose])}))
  const policy=options.riskPolicy||'all'
@@ -280,6 +356,11 @@ export function recommend(nodes:NodeOption[],data:Record<string,QualityEvidence>
   const latestByService=latestServices(savedServices)
   for(const {purpose,rule} of wanted){
    if(!rule)continue
+   if(purpose==='ai'){
+    const candidate=aiCandidate(node,savedServices,rule,region)
+    if(candidate)(candidate.aiObservation?aiObservations:lists.ai).push({...candidate,cfChallenge,purity,airportId:options.airportId?.(node)})
+    continue
+   }
    const id=rule.service_id
    const recent=latestByService.find(a=>serviceID(a)===id)
    if(!recent||!servicePassed(recent))continue
@@ -293,5 +374,5 @@ export function recommend(nodes:NodeOption[],data:Record<string,QualityEvidence>
     basis:`${rule.name} · 规则通过`,count,at})
   }
  }
- return {streaming:regionalPicks(lists.streaming),ai:regionalPicks(lists.ai),download:regionalPicks(lists.download),daily:regionalPicks(lists.daily,byDaily)}
+ return {streaming:regionalPicks(lists.streaming),ai:aiRegionalPicks(lists.ai),aiObservations,download:regionalPicks(lists.download),daily:regionalPicks(lists.daily,byDaily)}
 }

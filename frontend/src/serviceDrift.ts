@@ -27,6 +27,7 @@ export interface ServiceDriftSummary {
  observedIPs:string[]
  observedRegions:string[]
  observedColos:string[]
+ observedOutcomes:string[]
  business:string
  observation:string
 }
@@ -101,7 +102,7 @@ export function serviceDriftSummary(attempt?:Attempt,serviceId?:string):ServiceD
  const blockedIPs=list(d.blocked_ips)
  if(blockedIPs.length)observations.push(`${ag?'地区受限样本的 CF 观察 IP（不代表 Google）':'受限样本的观察 IP'}：${blockedIPs.join(', ')}`)
  if(multi&&!observations.length&&ipDrift==='unknown'&&regionDrift==='unknown')observations.push('出口 IP 与地区漂移未确认')
- return {planned,completed,passed,records,ipDrift,regionDrift,flapping,observedIPs,observedRegions,observedColos,
+ return {planned,completed,passed,records,ipDrift,regionDrift,flapping,observedIPs,observedRegions,observedColos,observedOutcomes:outcomes,
   business:multi?counts.join(' · '):planned===1?singleServiceSample:'',observation:observations.join(' · ')}
 }
 
