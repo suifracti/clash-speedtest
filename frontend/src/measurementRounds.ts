@@ -58,7 +58,9 @@ export function downloadNoDataReason(a?:Attempt){
  const phase=r.failure_phase||r.phase||''
  return /tls/i.test(phase)?'TLS 握手超时 · 未开始下载':/proxy|connect|dial|dns/i.test(phase)?'连接阶段超时 · 未开始下载':/header|request/i.test(phase)?'等待响应超时 · 未开始下载':'超时 · 未读到下载数据'
 }
-export function attemptStatus(a:Attempt,download=false){const r=a.result;return `${a.execution_state==='not_executed'?'未执行':r?(!download?(serviceExecuted(a)?'已执行 · ':'')+serviceConclusion(a):download&&r.error_message?.includes('备用源')?r.error_message:download&&r.error_message==='测速源都限流'?'测速源都限流':download&&r.http_status===429?'测速源限流（429）':download&&downloadNoDataReason(a)?downloadNoDataReason(a):download&&a.rule.mode==='adaptive'&&['speed_stable','idle_timeout','source_exhausted','time_limit'].includes(r.end_reason||'')?outcomeLabel(r.end_reason):download&&r.outcome==='byte_limit'?'完成·'+bytes(r.bytes_read).replace('.0 MiB',' MiB'):download&&r.outcome==='time_limit'&&r.bytes_read>0?'部分测量 · '+bytes(r.bytes_read)+' / '+((r.phase_timings_ns?.response_body||0)/1e9).toFixed(2)+' 秒 · 达到时限':outcomeLabel(download?downloadOutcome(a):r.outcome)):stateLabel(a.execution_state)}${a.persistence_state==='failed'?' · 保存失败':a.persistence_state==='saving'?' · 保存中':''}`}
+export function attemptStatus(a:Attempt,download=false){
+ if(download&&['cancelled','cancelling','interrupted'].includes(a.execution_state))return stateLabel(a.execution_state)+(a.persistence_state==='failed'?' · 保存失败':'')
+ const r=a.result;return `${a.execution_state==='not_executed'?'未执行':r?(!download?(serviceExecuted(a)?'已执行 · ':'')+serviceConclusion(a):download&&r.error_message?.includes('备用源')?r.error_message:download&&r.error_message==='测速源都限流'?'测速源都限流':download&&r.http_status===429?'测速源限流（429）':download&&downloadNoDataReason(a)?downloadNoDataReason(a):download&&a.rule.mode==='adaptive'&&['speed_stable','idle_timeout','source_exhausted','time_limit'].includes(r.end_reason||'')?outcomeLabel(r.end_reason):download&&r.outcome==='byte_limit'?'完成·'+bytes(r.bytes_read).replace('.0 MiB',' MiB'):download&&r.outcome==='time_limit'&&r.bytes_read>0?'部分测量 · '+bytes(r.bytes_read)+' / '+((r.phase_timings_ns?.response_body||0)/1e9).toFixed(2)+' 秒 · 达到时限':outcomeLabel(download?downloadOutcome(a):r.outcome)):stateLabel(a.execution_state)}${a.persistence_state==='failed'?' · 保存失败':a.persistence_state==='saving'?' · 保存中':''}`}
 export function durableRoundPoints(rounds:MeasurementRound[],project:Project,target='cloudflare',serviceId='',serviceNames:Record<string,string>={}):TrendPoint[]{
  if(project==='combined')project='latency'
  return rounds.flatMap(r=>{
@@ -70,7 +72,7 @@ export function durableRoundPoints(rounds:MeasurementRound[],project:Project,tar
   const actual=all.flatMap(i=>i.latency?[i.latency]:[]),chosen=serviceId?samples.filter((_,i)=>all[i].service_id===serviceId):samples
   const selectedLatencySamples=actual.flatMap(t=>sampleFor(t,target)).sort((a,b)=>Date.parse(a.timestamp)-Date.parse(b.timestamp)),successfulLatency=selectedLatencySamples.filter(s=>s.success),latencyTone:HealthTone=!selectedLatencySamples.length||selectedLatencySamples.every(s=>latencySampleState(s).tone==='empty')?'empty':!successfulLatency.length?'bad':successfulLatency.length<selectedLatencySamples.length?'warn':'good'
   const tone:HealthTone=project==='latency'?latencyTone:chosen.every(s=>s.tone==='empty')?'empty':chosen.every(s=>s.tone==='good')?'good':chosen.every(s=>s.tone==='bad')?'bad':'warn'
-  const first=attempts.find(a=>a.result)
+  const first=attempts.length===1?attempts[0]:undefined
   const chosenAttempts=serviceId?attempts.filter((_,index)=>all[index].service_id===serviceId):attempts
   const roundFinishTimes=project==='latency'&&target==='all'?actual.map(t=>t.finished_at):[]
   const latencyTimes=[...roundFinishTimes,...selectedLatencySamples.map(s=>s.timestamp)].filter(at=>at&&!at.startsWith('0001')&&Number.isFinite(Date.parse(at)))

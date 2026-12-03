@@ -1,4 +1,5 @@
-import {date, median, sampleFor, type NodeScope} from '../../domain'
+import type {AttemptBusiness,AttemptReading} from './attemptObservation'
+import {date, median, sampleFor, type Attempt,type NodeScope} from '../../domain'
 import {latencyCondition} from '../../historyCompare'
 import {latencySiteSamples,mainLatencyFailure} from '../../inspectorLatency'
 import {latencyTargetId} from '../../latencyTargets'
@@ -7,6 +8,9 @@ import {unobservedState,type TrendPoint} from '../../presentation'
 
 export type ReaderTime = 'latest'|'history'|'monitor'
 export interface ObservationReading {
+  attempts?: Partial<Record<AttemptBusiness,AttemptReading>>
+  exitFocus?:Record<string,string>
+  serviceFocus?: Record<string,{round:string;attempt:Attempt}>
   section: 'combined'|'latency'|'download'|'service'|'exit'
   time: ReaderTime
   a?: TrendPoint
