@@ -84,8 +84,6 @@ export interface HomeModel {
  sitePoints:(n:NodeOption,target:string)=>TrendPoint[]
  rowPoints:(n:NodeOption,p:Project)=>TrendPoint[]
  downloadMetric:(n:NodeOption,saved?:Attempt|null)=>string
- downloadMetricTone:(n:NodeOption)=>string
- downloadMetricContext:(n:NodeOption)=>string
  serviceMetric:(n:NodeOption,id:string)=>string
  serviceTone:(n:NodeOption,id:string)=>string
  shownService:(n:NodeOption,id:string)=>Attempt|undefined

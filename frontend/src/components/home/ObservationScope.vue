@@ -22,7 +22,7 @@ function select(id:Segment){m.scopeSegment.value=m.scopeSegment.value===id?null:
 </script>
 <template>
  <section class="observation-scope" aria-label="范围概况">
-  <header><strong>范围概况</strong><span>{{props.scope}} · {{summary.total}} 个节点</span><span>近 {{w.hours.value}} 小时 · 已保存检测记录</span><span>已读 {{summary.total-summary.counts.unread}} / {{summary.total}}</span></header>
+  <header><strong>{{combined?'范围概况':businesses[m.scopeBusiness.value]+' · 范围概况'}}</strong><span>{{props.scope}} · {{summary.total}} 个节点</span><span>近 {{w.hours.value}} 小时 · 已保存检测记录</span><span>已读 {{summary.total-summary.counts.unread}} / {{summary.total}}</span></header>
   <div class="scope-data">
    <nav v-if="combined" class="scope-business" aria-label="概况业务"><button v-for="(name,id) in businesses" :key="id" type="button" :aria-pressed="m.scopeBusiness.value===id" @click="business(id)">{{name}}</button></nav>
    <div class="scope-proportions" role="group" :aria-label="businesses[m.scopeBusiness.value]+'节点占比'">

@@ -30,10 +30,10 @@ function evidence(node:NodeOption,value:number,complete=true):QualityEvidence{
 beforeEach(()=>{localStorageItems.clear();localStorageItems.set('speedtest-home-view','quick');window.sessionStorage.clear();vi.clearAllMocks();HTMLDialogElement.prototype.showModal=vi.fn();HTMLDialogElement.prototype.close=vi.fn();vi.stubGlobal('ResizeObserver',class{observe(){}disconnect(){}})})
 afterEach(()=>{wrapper?.unmount();w?.dispose();wrapper=undefined;w=undefined;document.body.innerHTML='';vi.unstubAllGlobals();vi.useRealTimers()})
 
-async function attachSavedSnapshot(){
+async function attachSavedSnapshot(capture?:(model:HomeModel)=>void){
  vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date('2026-10-10T00:00:00Z'))
  w=createWorkspace();w.project.value='latency';w.airports.value=[{id:'airport-b',name:'机场 B',url_display:'',node_count:1,has_cache:true,subscriptions:[{id:'sub-b',airport_id:'airport-b',name:'默认',url_display:'',url_configured:true,node_count:1,has_cache:true}]}];w.nodes.value=[fresh[0]];w.setAirports(['airport-b'])
- wrapper=mount(HomeView,{attachTo:document.body,global:{provide:{[workspaceKey as symbol]:w}}})
+ wrapper=mount(HomeView,{attachTo:document.body,global:{provide:{[workspaceKey as symbol]:w},stubs:capture?{Icon:defineComponent({setup(){capture(inject(homeModelKey)!);return ()=>null}})}:{}}})
  await flushPromises();await wrapper.get('.hd-node-open').trigger('click');await flushPromises()
 }
 function latency(){return wrapper!.get('.hd-latency').text()}
@@ -285,4 +285,36 @@ it('discards late scope batches across revisions and distinguishes a failed or o
  expect(vi.mocked(api.observationScope).mock.calls.length).toBe(before+1)
  expect(states().get('.warn b').text()).toBe('1')
  expect(api.startLatency).not.toHaveBeenCalled()
+})
+
+it('reuses a successful service projection for exit, but retries missing identities and rechecks a changed exit country',async()=>{
+ readQualityMock.mockImplementation(async(n:NodeOption)=>emptyEvidence(n))
+ let missing=true
+ vi.mocked(api.observationScope).mockImplementation(async(nodes,kind)=>nodes.filter(n=>kind!=='service'||!missing||n.node_key!==fresh[1].node_key).map(n=>({...n,attempts:[]})))
+ await attachSavedSnapshot()
+ w!.nodes.value=fresh.slice(0,2);w!.project.value='service';await flushPromises()
+ const calls=vi.mocked(api.observationScope).mock.calls,states=()=>wrapper!.get('.scope-states')
+ expect(states().get('.unread b').text()).toBe('1')
+ missing=false
+ const exit=()=>wrapper!.findAll('button').find(b=>b.text()==='出口与信誉')!
+ await exit().trigger('click');await flushPromises()
+ expect(calls.filter(c=>c[1]==='exit').map(c=>c[0].map(n=>n.node_key))).toEqual([[fresh[1].node_key]])
+ expect(states().get('.empty b').text()).toBe('2');expect(states().get('.good b').text()).toBe('0')
+ const size=calls.length
+ w!.nodes.value=[{...fresh[0],country_code:'JP'},fresh[1]];await flushPromises()
+ expect(calls.length).toBe(size+1);expect(calls.at(-1)![0].map(n=>n.node_key)).toEqual([fresh[0].node_key])
+ expect(api.startAttempt).not.toHaveBeenCalled()
+})
+
+it('keeps the latest cancelled download and its separate recent valid speed while hovering and opening the old round',async()=>{
+ const {oldDownload}=await import('./fixtures/quality-evidence')
+ let model!:HomeModel
+ const node=fresh[0],older={...oldDownload,...node},cancelled={...older,attempt_id:'cancelled',execution_state:'cancelled',finished_at:at,result:{...older.result!,finished_at:at,outcome:'user_cancelled',bytes_read:0}}
+ readQualityMock.mockImplementation(async(n:NodeOption)=>({...emptyEvidence(n),downloads:[cancelled,older]}))
+ await attachSavedSnapshot(m=>{model=m});w!.project.value='download';await flushPromises()
+ const point={id:'earlier',time:older.result!.finished_at,value:2,tone:'good' as const,description:'已保存下载',attempts:[older]}
+ function check(){expect(wrapper!.get('.hd-dl-cell').text()).toContain('已取消');expect(wrapper!.get('.hd-valid-download').text()).toContain('2.00 MiB/s')}
+ check();model.inspectRound(node,'download',point);await flushPromises();check()
+ model.openRound(node,'download',point);await flushPromises();check()
+ expect(api.startAttempt).not.toHaveBeenCalled()
 })

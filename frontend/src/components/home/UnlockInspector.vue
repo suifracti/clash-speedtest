@@ -1,29 +1,31 @@
 <script setup lang="ts">
-import {computed,inject,ref,watch} from 'vue'
+import {computed,inject,watch} from 'vue'
 import {useWorkspace} from '../../workspace'
 import {date,isReputationRule,key,type Attempt,type NodeOption} from '../../domain'
 import {attemptObservedAt} from '../../nodeQuality'
 import {unlockResult,unlockMeasured,unlockServiceSkipReason} from '../../unlock'
 import {serviceDriftSummary} from '../../serviceDrift'
 import {displayUnlockGroups} from '../../unlockGroupStore'
+import {readerIdentity} from './observationReading'
 import {homeModelKey} from './homeModel'
 import type {IpType} from '../../ipKind'
 import RecordedBars from '../RecordedBars.vue'
 import ServiceSamplingEvidence from '../ServiceSamplingEvidence.vue'
 import type {TrendPoint} from '../../presentation'
 const props=defineProps<{node:NodeOption;ipType?:IpType}>(),emit=defineEmits<{(e:'history',serviceId:string):void}>(),w=useWorkspace(),m=inject(homeModelKey)!
-const selected=ref<Record<string,{round:string;attempt:Attempt}>>({})
+const selected=defineModel<Record<string,{round:string;attempt:Attempt}>>('selection',{default:()=>({})})
 watch(()=>[key(props.node),props.node.node_key],()=>{selected.value={}},{flush:'sync'})
 function review(id:string,point:TrendPoint){
  const attempt=point.attempts?.find(a=>(a.service_id||a.rule.service_id)===id&&!!a.result&&key(a)===key(props.node)&&a.node_key===props.node.node_key)
- if(attempt)selected.value[id]={round:point.id,attempt}
+ if(attempt)selected.value={...selected.value,[id]:{round:point.id,attempt}}
 }
+function clearReview(id:string){const next={...selected.value};delete next[id];selected.value=next}
 function reviewed(id:string){
  const entry=selected.value[id]
  return entry?.attempt.attempt_id!==m.shownService(props.node,id)?.attempt_id?entry:undefined
 }
 const items=computed(()=>{
- const records=[...(m.qualityData.value[key(props.node)]?.services||[]),...(w.services.value[key(props.node)]||[])],names=new Map(w.catalog.value.filter(s=>!isReputationRule(s)).map(s=>[s.service_id,s.name]))
+ const records=[...(m.qualityData.value[key(props.node)]?.services||[]),...(w.services.value[key(props.node)]||[])].filter(a=>readerIdentity(a)===readerIdentity(props.node)),names=new Map(w.catalog.value.filter(s=>!isReputationRule(s)).map(s=>[s.service_id,s.name]))
  for(const a of records)if(a.service_id&&!isReputationRule({service_id:a.service_id})&&!names.has(a.service_id))names.set(a.service_id,a.rule.name||a.service_id)
  return [...names].map(([id,name])=>{
   const history=reviewed(id),attempt=history?.attempt||m.shownService(props.node,id)
@@ -63,7 +65,7 @@ function records(id:string){return m.servicePoints(props.node,id).filter(p=>!p.i
    <p v-if="!s.hideEvidence&&s.showReason&&s.result.reason&&s.result.reason!=='未验证账号播放'" class="unlock-reason" :class="[{issue:s.result.state==='unknown'||s.result.tone==='warn'||s.result.tone==='bad'},s.skip?'unlock-reason-after-skip':'']">{{s.result.reason}}</p>
    <div v-if="!s.hideEvidence" class="unlock-meta"><span class="unlock-meta-head"><time v-if="s.at">{{s.at}}</time><button v-if="s.attempt||s.hasRecord" type="button" class="hd-link unlock-history-btn" :title="'查看 '+s.name+' 历次检测记录'" @click="emit('history',s.id)">历次记录</button></span><RecordedBars :service-id="s.id" :points="records(s.id)" :selected="selected[s.id]?.round||''" :label="s.name+' 历次记录'" @open="review(s.id,$event)"/></div>
    <div v-if="!s.hideEvidence&&s.attempt?.result" class="unlock-sampling">
-    <button v-if="s.history" type="button" class="hd-link unlock-history-btn" @click="delete selected[s.id]">查看历史轮次 · 回到最新</button>
+    <button v-if="s.history" type="button" class="hd-link unlock-history-btn" @click="clearReview(s.id)">查看历史轮次 · 回到最新</button>
     <ServiceSamplingEvidence :attempt="s.attempt" :service-id="s.id"/>
    </div>
   </div>

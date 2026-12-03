@@ -91,12 +91,12 @@ const exitRows=computed(()=>(overviewMode.value||exitMode.value||showVerdict.val
  const guessed=!landing.exitKnown&&kind!=='anycast'
  return [key(n),{...landing,measuredAt,ipTag:landing.ipKind.tag,route:routeLabel(kind),routeTone:guessed?'empty':routeTone(kind),routeTitle:guessed?'出口还没检测，线路按节点名称推断':routeLabel(kind)==='任播'?'入口是 Cloudflare 任播地址，不代表真实机房':'入口与出口国家相同为直连（本机在大陆、入口在境外时为跨境直连），不同为中转，入口在中国大陆为国内中转',line:lineLabel(entry,landing.consensusRegion,landing.org)}]
 })):{})
-watch([exitMode,w.project],()=>{m.scopeSegment.value=null;m.scopeBusiness.value='latency'})
+watch([exitMode,w.project],()=>{m.scopeSegment.value=null;m.scopeBusiness.value=exitMode.value?'exit':w.project.value==='combined'?'latency':w.project.value},{immediate:true})
 
 function selectExit(){exitMode.value=true;m.headerSort.value='';m.qualityGate.value='all';m.qualitySort.value='existing';if(['latency','download','service'].includes(w.sort.value))w.sort.value='region'}
 // 出口表只读缓存；真要解析要按“解析入口”或跑一次出口检测。
 watch([exitMode,rendered,w.page],()=>{if(exitMode.value&&w.page.value==='home')void w.readEntries(rendered.value,false).catch(()=>{})},{immediate:true})
-const exitFields=['line','ip','label','ipTag','cfChallenge','purity'] as const
+const exitFields=computed(()=>detailed.value?['line','ip','label','ipTag','cfChallenge','purity']:['label','ipTag','purity'])
 const sites=computed(()=>targets.filter(t=>w.displayTargets.value.includes(t.id)))
 // 同名节点的七天统计包含配置变化前后的历史。
 const weeklyProgress=m.weeklyProgress
@@ -285,14 +285,18 @@ const wholeLatencyHistory=computed(()=>Object.fromEntries(showVerdict.value?rend
 ]):[]))
 const downloadRows=computed(()=>showDownload.value?Object.fromEntries(rendered.value.map(n=>{
  const records=[...new Map([...(w.downloads.value[key(n)]||[]),...(m.qualityData.value[key(n)]?.downloads||[])].map(a=>[a.attempt_id,a])).values()]
- const {latest}=downloadEvidence(records),reading=downloadReading(latest)
+ const {latest,valid}=downloadEvidence(records.filter(a=>readerIdentity(a)===readerIdentity(n))),reading=downloadReading(latest)
  const val=reading?.value??null,peak=downloadPeakSpeed(latest),avg=downloadAverageSpeed(latest)
  const source=latest?downloadSourceName(latest):'',at=latest?attemptObservedAt(latest):''
  const pct=val!==null?Math.max(6,Math.min(100,Math.round(val/50*100))):0
  const secondary=peak!==null&&val!==null&&Math.abs(peak-val)>=0.2?`峰值 ${peak.toFixed(1)} MiB/s`:avg!==null?`全程 ${avg.toFixed(1)} MiB/s`:''
- const metric=overviewMode.value?m.downloadMetric(n,latest??null):m.downloadMetric(n)
- const tone=overviewMode.value?(latest?downloadTone(latest):'empty'):m.downloadMetricTone(n),context=overviewMode.value?'':m.downloadMetricContext(n)
- return [key(n),{val,pct,label:reading?.label||'',source,at,secondary,hasAttempt:!!latest,metric,tone,context}]
+ const metric=m.downloadMetric(n,latest??null),tone=latest?downloadTone(latest):'empty'
+ const context=latest?[source,reading?.label,date(at)].filter(Boolean).join(' · '):'没有下载记录'
+ const validReading=downloadReading(valid)
+ const validText=valid&&validReading?validReading.value.toFixed(2)+' MiB/s · '+validReading.label:'—'
+ const validContext=valid?downloadSourceName(valid)+' · '+date(attemptObservedAt(valid)):''
+ return [key(n),{val,pct,label:reading?.label||'',source,at,secondary,hasAttempt:!!latest,metric,tone,context,validText,validContext}]
+
 })):{})
 const nodeRowMeta=computed(()=>Object.fromEntries(rendered.value.map(n=>{
  const parsed=nodeDisplayParts(n)
@@ -367,7 +371,11 @@ const overviewUnlockMap=computed(()=>overviewMode.value?Object.fromEntries(rende
 })):{})
 const serviceGroupMap=computed(()=>showServiceGroups.value?Object.fromEntries(rendered.value.map(n=>{
  const region=w.nodeUnlockRegion(n),ipType=exitRows.value[key(n)]?.ipKind.type
- return [key(n),displayUnlockGroups.value.map(g=>({id:g.id,name:g.name,...unlockGroupDetailFor(g,catalog.value,serviceId=>m.shownService(n,serviceId),region,w.skipByApplicableRegions.value,w.settings.value?.unlock_service_regions,ipType)}))]
+ return [key(n),displayUnlockGroups.value.map(g=>{
+  const detail=unlockGroupDetailFor(g,catalog.value,serviceId=>m.shownService(n,serviceId),region,w.skipByApplicableRegions.value,w.settings.value?.unlock_service_regions,ipType)
+  const observed=detail.attemptedItems.flatMap(item=>item.attempt?[attemptObservedAt(item.attempt)]:[]).sort((a,b)=>Date.parse(b)-Date.parse(a))[0]
+  return {id:g.id,name:g.name,...detail,observed}
+ })]
 })):{})
 function showOverviewLatencyTip(e:MouseEvent,n:NodeOption){
  const row=overviewLatencyMap.value[key(n)]
@@ -430,12 +438,12 @@ function quickPlanSingle(n:NodeOption,proj:Exclude<Project,'combined'>){
  if(w.plan.value){w.plan.value.projects=[proj];w.plan.value.includeReputation=false;w.plan.value.reputationServiceIds=[]}
 }
 // Grid tracks follow the active project so each tab shows its own columns.
-const columns=computed(()=>showSites.value&&!detailed.value?'28px minmax(180px,1.6fr) minmax(118px,1fr) minmax(114px,1fr) 88px':overviewMode.value?['28px','minmax(210px,1.45fr)','minmax(168px,1.25fr)','minmax(122px,.9fr)','minmax(168px,1.25fr)','minmax(150px,1.05fr)'].join(' '):exitMode.value?['28px','minmax(185px,1.5fr)','minmax(96px,1fr)','84px','minmax(92px,1fr)','80px','76px','minmax(165px,1.3fr)'].join(' '):showSites.value?['28px','minmax(188px,1.45fr)','82px','126px','78px','72px',...sites.value.map(()=>'minmax(108px,1fr)')].join(' '):w.project.value==='download'?['28px','minmax(215px,1.65fr)','minmax(175px,1.15fr)','minmax(125px,.85fr)','minmax(195px,1.25fr)'].join(' '):['28px','minmax(205px,1.4fr)',...displayUnlockGroups.value.map(()=>'minmax(175px,1fr)')].join(' '))
+const columns=computed(()=>showSites.value&&!detailed.value?'28px minmax(180px,1.6fr) minmax(118px,1fr) minmax(114px,1fr) 88px':overviewMode.value?['28px','minmax(210px,1.45fr)','minmax(168px,1.25fr)','minmax(122px,.9fr)','minmax(168px,1.25fr)','minmax(150px,1.05fr)'].join(' '):exitMode.value&&!detailed.value?'28px minmax(170px,1.4fr) minmax(112px,1fr) 90px minmax(150px,1fr)':exitMode.value?['28px','minmax(185px,1.5fr)','minmax(96px,1fr)','84px','minmax(92px,1fr)','80px','76px','minmax(165px,1.3fr)'].join(' '):showSites.value?['28px','minmax(188px,1.45fr)','82px','126px','78px','72px',...sites.value.map(()=>'minmax(108px,1fr)')].join(' '):w.project.value==='download'?['28px','minmax(215px,1.65fr)','minmax(155px,1fr)','minmax(150px,1fr)',...(detailed.value?['minmax(125px,.85fr)']:[]),'minmax(165px,1fr)'].join(' '):['28px','minmax(205px,1.4fr)',...displayUnlockGroups.value.map(()=>'minmax(175px,1fr)')].join(' '))
 const overviewMinWidth=computed(()=>28+210+168+122+168+150+5*12+28)
 const latencyMinWidth=computed(()=>!detailed.value?600:28+188+82+126+78+72+sites.value.length*108+(sites.value.length+5)*10+28)
-const downloadMinWidth=computed(()=>28+215+175+125+195+4*10+28)
+const downloadMinWidth=computed(()=>28+215+155+150+165+(detailed.value?135:0)+4*10+28)
 const serviceMinWidth=computed(()=>28+205+displayUnlockGroups.value.length*175+(displayUnlockGroups.value.length+1)*10+28)
-const exitMinWidth=computed(()=>28+185+96+84+92+80+76+165+7*10+28)
+const exitMinWidth=computed(()=>!detailed.value?620:28+185+96+84+92+80+76+165+7*10+28)
 const shownRange=computed(()=>{
  const total=m.visibleNodes.value.length,size=m.pageSize.value
  if(!total||!size)return `共 ${total} 条`
@@ -528,7 +536,7 @@ function keyNav(e:KeyboardEvent){
   </section>
 
     <div ref="workArea" class="hd-results" :class="{'inline-reader-open':inspectorOpen&&!detailsOverlay}" aria-label="线路对照区">
-    <ObservationScope v-if="latencyTab" :combined="overviewMode" :scope="[!filteredAirport?(chosen.length===1?chosen[0].name:'所选 '+chosen.length+' 个机场'):'',filterSummary,w.search.value,w.region.value==='all'?'':selectedRegions.map(nodeRegionLabel).join(' / ')].filter(Boolean).join(' · ')"/>
+    <ObservationScope :combined="overviewMode" :scope="[!filteredAirport?(chosen.length===1?chosen[0].name:'所选 '+chosen.length+' 个机场'):'',filterSummary,w.search.value,w.region.value==='all'?'':selectedRegions.map(nodeRegionLabel).join(' / ')].filter(Boolean).join(' · ')"/>
     <div ref="toolbar" class="hd-toolbar" :class="{'is-overview':overviewMode,'is-specialized':!overviewMode}" :data-mode="exitMode?'exit':w.project.value">
       <div class="hd-toolbar-top">
         <nav class="hd-seg" aria-label="检测项目">
@@ -611,7 +619,7 @@ function keyNav(e:KeyboardEvent){
     <div v-if="!matrixMode" class="hd-list-stage" :class="{'attached':detailsOverlay||!inspectorOpen}">
     <nav class="hd-list-pagination" aria-label="节点列表分页">
       <span class="hd-list-count">{{shownRange}}</span>
-      <div class="hd-pages"><nav v-if="latencyTab" class="hd-seg density-switch" aria-label="列表密度"><button :aria-pressed="!detailed" @click="detailed=false">紧凑</button><button :aria-pressed="detailed" @click="detailed=true">详细</button></nav>
+      <div class="hd-pages"><nav class="hd-seg density-switch" aria-label="列表密度"><button :aria-pressed="!detailed" @click="detailed=false">紧凑</button><button :aria-pressed="detailed" @click="detailed=true">详细</button></nav>
         <label class="hd-page-size">每页
           <UiSelect :model-value="m.pageSize.value" aria-label="每页显示节点数" @update:model-value="m.setPageSize(Number($event))"><option :value="10">10 条</option><option :value="20">20 条</option><option :value="50">50 条</option><option :value="100">100 条</option><option :value="0">全部</option></UiSelect>
         </label>
@@ -620,12 +628,12 @@ function keyNav(e:KeyboardEvent){
         <button class="hd-btn" :disabled="m.currentPage.value>=m.totalPages.value" aria-label="下一页" @click="changePage(1)">下一页</button>
       </div>
     </nav>
-    <div class="hd-body" :class="{'compact-reading':latencyTab&&!detailed,'overview-mode':overviewMode,'latency-mode':showSites,'download-mode':!exitMode&&w.project.value==='download','service-mode':!exitMode&&w.project.value==='service','exit-mode':exitMode,'full-table':detailsOverlay||!inspectorOpen}" :style="{'--hd-side-w':visibleSideWidth+'px','--hd-overview-width':overviewMinWidth+'px','--hd-latency-width':latencyMinWidth+'px','--hd-download-width':downloadMinWidth+'px','--hd-service-width':serviceMinWidth+'px','--hd-exit-width':exitMinWidth+'px'}">
+    <div class="hd-body" :class="{'compact-reading':!detailed,'overview-mode':overviewMode,'latency-mode':showSites,'download-mode':!exitMode&&w.project.value==='download','service-mode':!exitMode&&w.project.value==='service','exit-mode':exitMode,'full-table':detailsOverlay||!inspectorOpen}" :style="{'--hd-side-w':visibleSideWidth+'px','--hd-overview-width':overviewMinWidth+'px','--hd-latency-width':latencyMinWidth+'px','--hd-download-width':downloadMinWidth+'px','--hd-service-width':serviceMinWidth+'px','--hd-exit-width':exitMinWidth+'px'}">
       <div ref="table" class="hd-table" role="table" aria-label="节点列表" :aria-rowcount="m.pageNodes.value.length+1" :aria-describedby="showSites?readingHintId:undefined" tabindex="0" :style="{'--hd-cols':columns}" @keydown="keyNav">
         <div class="hd-table-head" role="rowgroup">
         <div class="hd-tr hd-th" role="row">
           <span role="columnheader"><input type="checkbox" :checked="allOnPage" aria-label="选择本页全部节点" @change="w.toggleAll(m.pageNodes.value)"></span>
-          <WorkbenchSortHeader column="name" label="节点"/><template v-if="exitMode"><WorkbenchSortHeader column="route" label="线路"/><WorkbenchSortHeader column="exitIp" label="出口 IP"/><WorkbenchSortHeader column="landing" label="真实落地"/><WorkbenchSortHeader column="ipKind" label="IP 类型"/><WorkbenchSortHeader column="cfChallenge" label="CF 盾"/><WorkbenchSortHeader column="purity" label="多源信誉"/></template>
+          <WorkbenchSortHeader column="name" label="节点"/><template v-if="exitMode"><WorkbenchSortHeader v-if="detailed" column="route" label="线路"/><WorkbenchSortHeader v-if="detailed" column="exitIp" label="出口 IP"/><WorkbenchSortHeader column="landing" label="真实落地"/><WorkbenchSortHeader column="ipKind" label="IP 类型"/><WorkbenchSortHeader v-if="detailed" column="cfChallenge" label="CF 盾"/><WorkbenchSortHeader column="purity" label="多源信誉"/></template>
           <template v-if="overviewMode">
             <WorkbenchSortHeader column="verdict" label="延迟总览"/>
             <WorkbenchSortHeader column="download" label="下载速度"/>
@@ -641,8 +649,8 @@ function keyNav(e:KeyboardEvent){
             <WorkbenchSortHeader v-for="s in sites" :key="s.id" class="hd-station-head" :column="'site:'+s.id" :label="s.name"/>
           </template>
           <template v-if="!exitMode&&w.project.value==='download'">
-            <WorkbenchSortHeader column="download" label="有效速度"/>
-            <WorkbenchSortHeader column="downloadPeak" label="峰值 / 全程"/>
+            <WorkbenchSortHeader column="download" label="最新下载"/>
+            <span role="columnheader">最近有效速度</span><WorkbenchSortHeader v-if="detailed" column="downloadPeak" label="峰值 / 全程"/>
             <WorkbenchSortHeader column="downloadTime" label="测速源与记录"/>
           </template>
           <template v-if="!exitMode&&w.project.value==='service'"><WorkbenchSortHeader v-for="g in displayUnlockGroups" :key="g.id" :column="'unlock:'+g.id" :label="g.name"/></template>
@@ -674,7 +682,7 @@ function keyNav(e:KeyboardEvent){
                 <span v-if="detailed" class="hd-speed-bar"><i :class="downloadRows[key(n)].tone" :style="{width:downloadRows[key(n)].pct+'%'}"/></span>
                 <small class="hd-ov-sub">{{[downloadRows[key(n)].source,downloadRows[key(n)].label].filter(Boolean).join(' · ')}}</small>
               </template>
-              <span v-else-if="downloadRows[key(n)].tone!=='empty'&&downloadRows[key(n)].metric!=='未测'" class="hd-ov-main"><b class="hd-pill" :class="downloadRows[key(n)].tone">{{downloadRows[key(n)].metric}}</b></span>
+              <span v-else-if="downloadRows[key(n)].hasAttempt" class="hd-ov-main"><b class="hd-pill" :class="downloadRows[key(n)].tone">{{downloadRows[key(n)].metric}}</b></span>
               <span v-else class="hd-empty-pill">{{downloadRows[key(n)].hasAttempt?downloadRows[key(n)].metric:m.historyPlaceholder(n,'download')||'未测速'}}</span>
               <small v-if="downloadRows[key(n)].at" class="hd-ov-sub">{{date(downloadRows[key(n)].at)}}</small>
             </span>
@@ -732,10 +740,11 @@ function keyNav(e:KeyboardEvent){
                 <strong class="hd-dl-val">{{downloadRows[key(n)].metric}}</strong>
                 <span class="hd-speed-bar"><i :class="downloadRows[key(n)].tone" :style="{width:downloadRows[key(n)].pct+'%'}"/></span>
               </template>
-              <b v-else-if="downloadRows[key(n)].tone!=='empty'&&downloadRows[key(n)].metric!=='未测'" class="hd-pill" :class="downloadRows[key(n)].tone">{{downloadRows[key(n)].metric}}</b>
+              <b v-else-if="downloadRows[key(n)].hasAttempt" class="hd-pill" :class="downloadRows[key(n)].tone">{{downloadRows[key(n)].metric}}</b>
               <span v-else class="hd-empty-pill">{{m.historyPlaceholder(n,'download')||'未测速'}}</span>
             </span>
-            <span role="cell" class="hd-dl-secondary">
+            <span role="cell" class="hd-valid-download"><strong>{{downloadRows[key(n)].validText}}</strong><small>{{downloadRows[key(n)].validContext}}</small></span>
+            <span v-if="detailed" role="cell" class="hd-dl-secondary">
               <span v-if="downloadRows[key(n)]?.secondary" class="hd-ov-chip empty">{{downloadRows[key(n)].secondary}}</span>
               <span v-else class="hd-empty-pill">—</span>
             </span>
@@ -749,11 +758,12 @@ function keyNav(e:KeyboardEvent){
               <template v-if="g.attemptedItems.length">
                 <div class="hd-svc-head-row">
                   <span class="hd-svc-pill compact" :class="g.tone"><i aria-hidden="true"/>{{g.total?g.label:'待确认'}}</span>
-                  <span v-if="g.total>=2" class="hd-svc-bar" aria-hidden="true"><i :class="g.tone" :style="{width:Math.round(g.available/g.total*100)+'%'}"/></span>
+                  <small v-if="!detailed&&g.observed" class="hd-valid-time">{{date(g.observed)}}</small>
+                  <span v-if="detailed&&g.total>=2" class="hd-svc-bar" aria-hidden="true"><i :class="g.tone" :style="{width:Math.round(g.available/g.total*100)+'%'}"/></span>
                 </div>
                 <div class="hd-svc-items">
-                  <button v-for="item in g.attemptedItems.slice(0,6)" :key="item.id" type="button" class="hd-svc-item" :class="item.tone" :aria-label="item.shortName+' '+item.shortStatus" @mouseenter="showServiceChipTip($event,n,item)" @mouseleave="leaveUnlockChartTip" @focus="showServiceChipTip($event,n,item)" @blur="leaveUnlockChartTip" @keydown.down="focusUnlockChartTip" @click.stop="hideChartTip();m.showService(n,item.id)"><b>{{item.shortName}}</b><small>{{item.shortStatus}}</small></button>
-                  <span v-if="g.attemptedItems.length>6" class="hd-ov-tag empty">+{{g.attemptedItems.length-6}}</span>
+                  <button v-for="item in g.attemptedItems.slice(0,detailed?6:2)" :key="item.id" type="button" class="hd-svc-item" :class="item.tone" :aria-label="item.shortName+' '+item.shortStatus" @mouseenter="showServiceChipTip($event,n,item)" @mouseleave="leaveUnlockChartTip" @focus="showServiceChipTip($event,n,item)" @blur="leaveUnlockChartTip" @keydown.down="focusUnlockChartTip" @click.stop="hideChartTip();m.showService(n,item.id)"><b>{{item.shortName}}</b><small>{{item.shortStatus}}</small></button>
+                  <span v-if="g.attemptedItems.length>(detailed?6:2)" class="hd-ov-tag empty">+{{g.attemptedItems.length-(detailed?6:2)}}</span>
                 </div>
               </template>
               <span v-else class="hd-svc-pill" :class="g.tone"><i aria-hidden="true"/>{{g.label}}</span>
@@ -813,7 +823,7 @@ function keyNav(e:KeyboardEvent){
  .hd-region-strip>button{flex:none}
 }
 .hd-body.compact-reading .hd-tr:not(.hd-th){min-height:46px;padding-block:5px}
-.density-switch{align-items:center}
+.hd-valid-download small{display:block;color:var(--hd-muted);font-size:11px}.hd-valid-download strong{font-size:12px}.density-switch{align-items:center}
 
 .hd-pill.partial-sites{max-width:100%;white-space:normal;line-height:1.4;border-radius:8px;box-sizing:border-box}
 .history-sort{font-size:11px;white-space:nowrap;text-align:left}

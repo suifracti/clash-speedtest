@@ -19,7 +19,8 @@ const displayServiceIds=computed(()=>{
 })
 const displayServices=computed(()=>[...new Set(displayServiceIds.value)].flatMap(id=>{
  const rule=w.catalog.value.find(s=>s.service_id===id)||(props.anchorService?.service_id===id?props.anchorService:undefined)
- return rule?[rule]:[]
+ const saved=w.services.value[key(props.node)]?.find(a=>(a.service_id||a.rule.service_id)===id)
+ return [rule||{service_id:id,name:saved?.rule.name||id}]
 }))
 const chosenServices=computed(()=>service.value?displayServices.value.filter(s=>s.service_id===service.value):displayServices.value)
 const chosenService=computed(()=>service.value||displayServices.value[0]?.service_id||'')

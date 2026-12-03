@@ -19,9 +19,9 @@ import HomeWorkbench from './home/HomeWorkbench.vue'
 import {homeModelKey,latencyVerdict,weeklyHistoryKey,weeklySummary,type WeeklySummary} from './home/homeModel'
 import {useWorkspace} from '../workspace'
 import {api} from '../api'
-import {date,isReputationRule,sameHistoryRecords,downloadReading,downloadPeakSpeed,downloadAverageSpeed,downloadTone,downloadOutcome,downloadConnectionSeconds,downloadSourceName,key,outcomeLabel,sampleFor,targets,type NodeOption,type Project,type Attempt} from '../domain'
+import {date,isReputationRule,sameHistoryRecords,downloadReading,downloadPeakSpeed,downloadAverageSpeed,downloadTone,downloadOutcome,key,outcomeLabel,sampleFor,targets,type NodeOption,type Project,type Attempt} from '../domain'
 import {airportNodeCount as countAirportNodes} from '../airportViewing'
-import {attemptStatus,downloadNoDataReason,triggerLabel} from '../measurementRounds'
+import {attemptStatus,downloadNoDataReason} from '../measurementRounds'
 import {unobservedState,latencyPointLabel,createPresentationCache,manualLatencyPoint,monitorLatencyPoints,monitorHTTPServices,type TrendPoint} from '../presentation'
 import {unlockGroupDetailFor} from '../unlock'
 import {displayUnlockGroups} from '../unlockGroupStore'
@@ -33,14 +33,14 @@ const serviceDetail=ref<Attempt|null>(null)
 const serviceDetailPoint=computed<TrendPoint|null>(()=>serviceDetail.value?{id:serviceDetail.value.attempt_id,time:serviceDetail.value.finished_at||serviceDetail.value.requested_at,value:null,tone:attemptTone(serviceDetail.value),description:'已保存服务证据 · 端点响应不代表登录、播放或聊天可用',attempts:[serviceDetail.value],source:'manual',trigger:serviceDetail.value.trigger_type as TrendPoint['trigger']}:null)
 const latestServiceCache=new Map<string,{q?:Attempt[];w?:Attempt[];map:Map<string,Attempt>}>()
 function latestServiceMap(n:NodeOption){
- const k=key(n),q=qualityData.value[k]?.services,ws=w.services.value[k],cached=latestServiceCache.get(k)
+ const k=key(n),q=qualityData.value[k]?.services,ws=w.services.value[k],cached=latestServiceCache.get(readerIdentity(n))
  if(cached&&cached.q===q&&cached.w===ws)return cached.map
  const map=new Map<string,Attempt>()
- for(const a of latestServices([...(q||[]),...(ws||[])])){const id=a.service_id||a.rule.service_id;if(id)map.set(id,a)}
- latestServiceCache.set(k,{q,w:ws,map})
+ for(const a of latestServices([...(q||[]),...(ws||[])].filter(a=>readerIdentity(a)===readerIdentity(n)))){const id=a.service_id||a.rule.service_id;if(id)map.set(id,a)}
+ latestServiceCache.set(readerIdentity(n),{q,w:ws,map})
  return map
 }
-function shownService(n:NodeOption,id:string){const saved=latestServiceMap(n).get(id);return w.sort.value==='service'?w.summaryService(n,id)||saved:saved}
+function shownService(n:NodeOption,id:string){const saved=latestServiceMap(n).get(id),snapshot=w.sort.value==='service'?w.summaryService(n,id):undefined;return saved||(snapshot&&readerIdentity(snapshot)===readerIdentity(n)?snapshot:undefined)}
 function showServiceEvidence(attempt:Attempt){serviceDetail.value=attempt}
 function showService(n:NodeOption,id:string){const a=shownService(n,id);if(a)serviceDetail.value=a;else w.inspectNode.value=n}
 const nodeActivities=computed(()=>{const result:Record<string,{state:string;label:string}>={};for(const q of w.queue.value){const k=key(q.node),state=w.pendingStart.value&&(q.id===w.pendingStart.value.requestId||w.pendingStart.value.kind==='latency'&&q.project==='latency'&&q.state==='running'&&!q.batchId)?'unknown':q.attempt?.persistence_state==='saving'?'saving':q.attempt?.persistence_state==='failed'?'save_failed':q.state;const rank=(s:string)=>({running:6,cancelling:7,saving:5,queued:4,save_failed:3,failed:2,completed:1}[s]||0);if(!result[k]||rank(state)>rank(result[k].state))result[k]={state,label:({unknown:'启动待确认',running:'检测中',cancelling:'正在取消',saving:'结果已到 · 保存中',queued:'等待检测',save_failed:'保存失败 · 结果保留',failed:'检测已结束 · 查看结果',completed:'检测已结束',cancelled:'已取消',not_executed:'未执行'} as Record<string,string>)[state]||state}}return result})
@@ -407,15 +407,15 @@ function sourceLabel(n:NodeOption){const airport=w.nodeAirportName(n),sub=w.node
 function airportNodeCount(id:string){return countAirportNodes(w.airports.value.find(a=>a.id===id),w.nodes.value)}
 function serviceMetric(n:NodeOption,id:string){const a=shownService(n,id);if(!a)return '未测';if(!a.result)return attemptStatus(a);const o=a.result.outcome;if(o==='flapping')return serviceAvailability(a)===0?'检测结论不一致':'未确认';if(['matched','unlocked'].includes(o)&&!servicePassed(a))return '未确认';return outcomeLabel(o)}
 function serviceTone(n:NodeOption,id:string){const a=shownService(n,id);return a?.result?.outcome==='reachable'?'reachable':a?attemptTone(a):'empty'}
-function hoveredDownloadPoint(n:NodeOption){return hoverMode.value==='download'&&hoverNode.value&&key(hoverNode.value)===key(n)?activeRound.value:null}
 function tableDownload(n:NodeOption){
  const displayed=w.summaryDownload(n)
  if(!['download','downloadTime','downloadPeak'].includes(headerSort.value))return displayed
  return downloadEvidence([...(qualityData.value[key(n)]?.downloads||[]),...(displayed?[displayed]:[])]).latest
 }
 function downloadMetric(n:NodeOption,saved?:Attempt|null){
- const point=saved===undefined?hoveredDownloadPoint(n):null,a=saved===undefined?(point?.attempts?.[0]||tableDownload(n)):saved??undefined
- const reading=downloadReading(a),value=point?point.value:reading?.value??null
+ const a=saved===undefined?tableDownload(n):saved??undefined
+ if(a&&['cancelled','interrupted','not_executed','cancelling'].includes(a.execution_state))return attemptStatus(a,true)
+ const reading=downloadReading(a),value=reading?.value??null
  if(a?.result?.error_message?.includes('备用源'))return a.result.error_message
  if(a?.result?.http_status===429)return '测速源限流（429）'
  const noData=downloadNoDataReason(a)
@@ -428,8 +428,6 @@ function downloadMetric(n:NodeOption,saved?:Attempt|null){
  if(value!==null)return `${value<.01?'<0.01':value.toFixed(value<1?2:1)} MiB/s${reading?.label==='短测均速'?' · 短测':reading?.label==='未稳定均速'?' · 未稳定':''}`
  return a?attemptStatus(a,true):'未测'
 }
-function downloadMetricTone(n:NodeOption){const point=hoveredDownloadPoint(n),a=point?.attempts?.[0]||tableDownload(n);return point?point.tone:a?downloadTone(a):'empty'}
-function downloadMetricContext(n:NodeOption){const point=hoveredDownloadPoint(n),attempt=point?.attempts?.[0]||tableDownload(n),peak=downloadPeakSpeed(attempt),connection=downloadConnectionSeconds(attempt),suffix=(peak!==null?` · 峰值 ${peak.toFixed(2)} MiB/s`:'')+(attempt?` · ${downloadSourceName(attempt)}`:'')+(connection===null?'':` · 连接 ${connection.toFixed(2)} 秒`);if(point)return `${date(point.time)} · ${triggerLabel(point.trigger)} · ${attempt?attemptStatus(attempt,true).replace(' · 达到时限',''):point.description}${suffix}`;return attempt?`${date(attempt.finished_at||attempt.requested_at)} · ${triggerLabel(attempt.trigger_type)} · ${attemptStatus(attempt,true).replace(' · 达到时限','')}${suffix}`:'没有下载记录'}
 function openCombinedPlan(){const nodes=[...runNodes.value];closeHover();w.project.value='combined';w.openPlan(nodes)}
 function runLabel(p:Project){return p==='latency'?'测延迟':p==='download'?'测速':p==='service'?'解锁检测':'组合检测'}
 function toggleAirport(id:string){const selected=w.selectedAirportIds.value||[];w.setAirports(selected.includes(id)?selected.filter(s=>s!==id):[...selected,id])}
@@ -605,7 +603,7 @@ watch(servicePage,closeHover)
 watch(servicePages,count=>servicePage.value=Math.min(servicePage.value,count))
 watch([()=>w.project.value,()=>w.hours.value,currentPage],closeHover)
 watch(()=>w.displayTarget.value,()=>{if(keepOpen.value&&hoverNode.value){activeRound.value=null;inlineTab.value='history'}else closeHover()})
-provide(homeModelKey,{scopeActive:observations.active,retryScope:observations.retry,pinnedNode,scopeBusiness,scopeSegment,scopeSummaries,refreshQuality:()=>readCurrentQuality([],true),historyPlaceholder,rowWindow,refreshWeekly,weeklyStats,weeklyErrors,weeklyProgress,weeklyReady,headerSort,headerSortReady,headerSortNote,sortHeader,compareOpen,compareTarget,compareNodes:qualityCompareNodes,compareCompatible,comparisonDownloadStatus,closeComparison,servicePoints:(n:NodeOption,id:string)=>presentation.points(n,'service',w.displayTarget.value,id),hiddenSelectedCount,qualityFiltersPending,monitorData,monitorErrors,monitorHTTPErrors,httpPoints,visibleServices,servicePage,servicePages,servicesPerPage,chosen,filterProfiles,protocolChoices,protocolFilter,qualityGate,qualitySort,qualityLoading,qualityErrors,qualityCutoff,allQualityReady,readQualityNodes,siteSummaries,pageSize,setPageSize,pageNodes,visibleNodes,runNodes,currentPage,totalPages,picker,filterRegions,qualityData,nodeActivities,displayServices,sourceLabel,metricPoint,latestLatencyRound,latencyRowPoint,rowVerdict,siteMetric,siteContext,siteReason,sitePoints,rowPoints,downloadMetric,downloadMetricTone,downloadMetricContext,serviceMetric,serviceTone,shownService,showService,showServiceEvidence,hoverNode,hoverMode,hoverTarget,hoverService,hoverPoints,activeRound,inlineTab,inlineHistorySource,keepOpen,inspectRound,openRound,leaveRound,keepRound,closeHover,expandHistory,openComparison,openCombinedPlan,runLabel})
+provide(homeModelKey,{scopeActive:observations.active,retryScope:observations.retry,pinnedNode,scopeBusiness,scopeSegment,scopeSummaries,refreshQuality:()=>readCurrentQuality([],true),historyPlaceholder,rowWindow,refreshWeekly,weeklyStats,weeklyErrors,weeklyProgress,weeklyReady,headerSort,headerSortReady,headerSortNote,sortHeader,compareOpen,compareTarget,compareNodes:qualityCompareNodes,compareCompatible,comparisonDownloadStatus,closeComparison,servicePoints:(n:NodeOption,id:string)=>presentation.points(n,'service',w.displayTarget.value,id),hiddenSelectedCount,qualityFiltersPending,monitorData,monitorErrors,monitorHTTPErrors,httpPoints,visibleServices,servicePage,servicePages,servicesPerPage,chosen,filterProfiles,protocolChoices,protocolFilter,qualityGate,qualitySort,qualityLoading,qualityErrors,qualityCutoff,allQualityReady,readQualityNodes,siteSummaries,pageSize,setPageSize,pageNodes,visibleNodes,runNodes,currentPage,totalPages,picker,filterRegions,qualityData,nodeActivities,displayServices,sourceLabel,metricPoint,latestLatencyRound,latencyRowPoint,rowVerdict,siteMetric,siteContext,siteReason,sitePoints,rowPoints,downloadMetric,serviceMetric,serviceTone,shownService,showService,showServiceEvidence,hoverNode,hoverMode,hoverTarget,hoverService,hoverPoints,activeRound,inlineTab,inlineHistorySource,keepOpen,inspectRound,openRound,leaveRound,keepRound,closeHover,expandHistory,openComparison,openCombinedPlan,runLabel})
 onMounted(()=>monitorTimer=setInterval(()=>{if(w.page.value==='home'&&document.visibilityState==='visible'){readMonitor(true);void readWindowHistory(rowWindow.rendered.value)}},30000));onBeforeUnmount(()=>{weeklyGeneration++;weeklyWaiting.clear();clearWeeklyBuffer();qualityGeneration.value++;clearQualityBuffer();latestServiceCache.clear();historyDemand=[];monitorQueue=[];monitorFetchedAt.clear();presentation.clear();monitorGeneration++;clearTimeout(hoverTimer);clearInterval(monitorTimer)})
 </script>
 <template>

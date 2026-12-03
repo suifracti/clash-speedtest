@@ -275,7 +275,7 @@ it('quality service filter rejects old success after the latest same-rule failur
 it('quality download filter survives unrelated incomplete latency history and identifies older valid speed',async()=>{
  window.sessionStorage.clear()
  vi.mocked(api.latencyHistory).mockResolvedValue({tests:[],has_more:false,complete:false})
- vi.mocked(api.attemptHistory).mockImplementation(async(kind,node)=>({attempts:kind==='download'&&node.profile_id===a.profile_id?[oldDownload,newDownload]:[],has_more:false,complete:true}))
+ vi.mocked(api.attemptHistory).mockImplementation(async(kind,node)=>({attempts:kind==='download'&&node.profile_id===a.profile_id?[oldDownload,newDownload].map(item=>({...item,...node})):[],has_more:false,complete:true}))
  const w=workspace(),wrapper=attach(HomeView,w);await flushPromises();await wrapper.get('.hd-node-open').trigger('click');await flushPromises()
  await wrapper.get('select[aria-label="质量证据筛选"]').setValue('download');await flushPromises()
  expect(wrapper.findAll('.hd-node strong').map(e=>e.text())).toEqual(['香港 · 01'])

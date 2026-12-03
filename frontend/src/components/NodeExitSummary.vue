@@ -13,7 +13,8 @@ import type {TrendPoint} from '../presentation'
 
 const props=withDefaults(defineProps<{attempts?:Attempt[];compact?:boolean;nodeScope?:string}>(),{attempts:()=>[]})
 const open=ref(false)
-const selected=ref<Record<string,string>>({})
+const selected=defineModel<Record<string,string>>('selection',{default:()=>({})})
+function clearReview(id:string){const next={...selected.value};delete next[id];selected.value=next}
 watch(()=>props.nodeScope,()=>{selected.value={};open.value=false},{flush:'sync'})
 const currentRecords=computed(()=>completeExitFamilies(latestServices(props.attempts).filter(a=>serviceIsProfile(a)&&!String(a.service_id||a.rule.service_id).startsWith('ipok_')).map(a=>toExitRecord(a,attemptObservedAt(a)))))
 const driftBadge=computed(()=>currentRecords.value.map(r=>exitIPDriftLabel(r.attempt)).find(Boolean))
@@ -106,8 +107,8 @@ const providerCaption=(r?:ExitRecord)=>!r?'没有保存记录':!r.confirmed?[r.a
   <div v-if="nodeScope&&samplingRows.length" class="exit-sampling-list">
    <section v-for="row in samplingRows" :key="row.id" class="exit-sampling-row">
     <header><strong>{{row.provider}}</strong><span>{{row.status}}</span></header>
-    <div v-if="row.points.length" class="exit-sampling-history"><span>历次记录</span><RecordedBars :service-id="row.id" :points="row.points" :label="row.provider+' 历次记录'" :selected="row.attempt.attempt_id" @open="selected[row.id]=$event.id"/></div>
-    <button v-if="row.historical" type="button" class="text-button" @click="delete selected[row.id]">查看历史轮次 · 回到最新</button>
+    <div v-if="row.points.length" class="exit-sampling-history"><span>历次记录</span><RecordedBars :service-id="row.id" :points="row.points" :label="row.provider+' 历次记录'" :selected="row.attempt.attempt_id" @open="selected={...selected,[row.id]:$event.id}"/></div>
+    <button v-if="row.historical" type="button" class="text-button" @click="clearReview(row.id)">查看历史轮次 · 回到最新</button>
     <ServiceSamplingEvidence :attempt="row.attempt"/>
    </section>
   </div>

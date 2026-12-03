@@ -13,7 +13,7 @@ export function useObservationScope(
   const active=ref(false),pending=ref(false),retryVersion=ref(0)
   const cache=shallowReactive(new Map<string,ScopeReading>())
   const failed=shallowReactive(new Set<string>())
-  const cacheKey=(n:NodeOption)=>JSON.stringify([business.value,readerIdentity(n),business.value==='exit'?n.country_code:''])
+  const cacheKey=(n:NodeOption,kind=business.value)=>JSON.stringify([kind,readerIdentity(n),kind==='exit'?n.country_code:''])
   let demand:AbortController|undefined,running=false
 
   async function drain(){
@@ -42,6 +42,11 @@ export function useObservationScope(
               if(!row){failed.add(id);continue}
               cache.set(id,scopeReading(n,kind,row))
               failed.delete(id)
+              if(kind==='service'||kind==='exit'){
+                const other=kind==='service'?'exit':'service',otherID=cacheKey(n,other)
+                cache.set(otherID,scopeReading(n,other,row))
+                failed.delete(otherID)
+              }
             }
           }catch{
             if(!job.signal.aborted)for(const n of batch)failed.add(cacheKey(n))
