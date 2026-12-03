@@ -248,7 +248,7 @@ function run(){if(props.readOnly)return;m.closeHover();activeSection.value==='ex
       <p v-else>{{monitorRead?'当前窗口没有已保存延迟监测样本':'延迟监测记录尚未读全'}}</p>
       <button v-for="p in monitorPoints.slice(-6).reverse()" :key="p.id" class="hd-link" @click="changeReading({section:'latency',time:'history',b:p})">{{date(p.time)}} · {{p.monitorSamples?.length??'未知'}} 条样本</button>
       <button class="hd-link" @click="w.page.value='monitor'">查看监测任务</button>
-      <button class="hd-link" :disabled="readOnly" @click="w.monitorNodes.value=[{...node}]">为此节点预填监测</button>
+      <button class="hd-link" :disabled="!selectionAvailable" @click="w.monitorNodes.value=[{...node}]">为此节点预填监测</button>
     </section>
     <template v-if="readingState.time==='history'&&activeSection!=='latency'&&activeSection!=='combined'">
      <AttemptObservation @open-evidence="w.openEvidence" :key="activeSection" :kind="activeSection" :until="Date.parse(m.qualityCutoff.value)" :since="Date.parse(m.qualityCutoff.value)-w.hours.value*3600000" :node="node" :context-target="comparisonAnchor" :records="activeSection==='download'?downloadRecords:attempts" :rounds="w.measurementRounds.value[key(node)]||[]" :reading="readingState.attempts?.[activeSection]||{}" @change="changeAttempts(activeSection as AttemptBusiness,$event)"/>

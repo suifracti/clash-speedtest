@@ -253,5 +253,5 @@ func (d *DB) ReadObservationScope(ctx context.Context, q ObservationQuery) ([]Ob
 var observationDetail = map[string]bool{
 	"execution_status": true, "sample_completion": true, "sample_unknown": true, "sample_cancelled": true, "sample_not_executed": true, "sample_unstarted": true,
 	"final_url": true, "title_check_version": true, "service_region": true, "region": true, "country_code": true, "country": true, "location": true,
-	"risk_score": true, "fraud_score": true, "risk_scale_max": true, "risk_direction": true,
+	"cf_status": true, "cf_risk_score": true, "risk_score": true, "fraud_score": true, "risk_scale_max": true, "risk_direction": true,
 }

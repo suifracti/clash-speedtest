@@ -251,6 +251,10 @@ it('reads all 500 scope identities by bounded batch without scrolling and reuses
  expect(segment.attributes('aria-label')).toContain('1 / 500')
  await segment.trigger('click')
  expect(wrapper!.findAll('[data-node-key]')).toHaveLength(1)
+ expect(w!.workbenchDraftScope.value.map(n=>n.node_key)).toEqual(['b-499'])
+ w!.page.value='monitor';await flushPromises()
+ expect(w!.workbenchDraftScope.value.map(n=>n.node_key)).toEqual(['b-499'])
+ w!.page.value='home';await flushPromises()
  await wrapper!.get('.scope-states button.warn').trigger('click')
  readQualityMock.mockClear()
  w!.hours.value=720

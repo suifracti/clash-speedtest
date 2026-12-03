@@ -45,7 +45,7 @@ export async function openWorkbenchEvidence(e:ReadingEvidence,recent:Measurement
     return {section:'latency',time:'history',b,site}
   }
   if(!e.attempt)throw new Error('缺少所选业务记录')
-  const section=e.project==='download'?'download':serviceIsProfile(e.attempt)?'exit':'service'
+  const section=e.project==='download'?'download':e.serviceView??(serviceIsProfile(e.attempt)?'exit':'service')
   const b=attemptRounds(e.node,section,[e.attempt],rounds).find(r=>r.attempts.some(t=>t.attempt_id===e.attemptId))
   if(!b)throw new Error('原轮次中未找到所选业务')
   return {section,time:'history',attempts:{[section]:{b,pairB:e.attemptId,focus:{attempt:e.attempt,round:b}}}}

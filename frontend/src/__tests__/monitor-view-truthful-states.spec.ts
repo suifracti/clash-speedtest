@@ -44,6 +44,15 @@ beforeEach(()=>{
 afterEach(()=>{cleanups.forEach(cleanup=>cleanup());cleanups=[];document.body.innerHTML='';document.documentElement.dataset.theme='light';setViewport(1440,900)})
 
 describe('MonitorView truthful read state and async interactions',()=>{
+  it('prefills only the final workbench selection without creating or starting a task',async()=>{
+    const {workspace}=mountMonitorView()
+    workspace.nodes.value=[node,{...node,node_key:'b',node_identity_key:'other'}]
+    workspace.workbenchDraftScope.value=[node]
+    await flushPromises()
+    button('按线路页筛选范围建草稿')!.click()
+    expect(workspace.monitorNodes.value).toEqual([node])
+    expect(api.jobAction).not.toHaveBeenCalled()
+  })
   it('shows the scheduled next run and clears it for a paused job',async()=>{
     const at='2026-10-20T12:30:00Z'
     vi.mocked(api.jobs).mockResolvedValueOnce([{...job(),next_run_at:at} as MonitorJob])

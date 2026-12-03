@@ -209,7 +209,7 @@ onBeforeUnmount(()=>{mounted=false;reloadGeneration++;runsGeneration++;clearInte
     <div v-show="mode==='auto'" class="monitor-sampling-panel"><AutoPickCard @state="autoState=$event"/></div>
 
     <section v-show="mode==='jobs'" aria-label="节点监测任务">
-    <div class="monitor-task-tools"><p>按创建时的节点和配置采样。启动后共用请求和存储预算。</p><button v-if="w.filteredNodes.value.length" class="text-button" @click="w.monitorNodes.value=[...w.filteredNodes.value]">按线路来源与筛选建草稿 · {{w.filteredNodes.value.length}} 个节点</button><MonitorTransfer @imported="void reload()"/></div>
+    <div class="monitor-task-tools"><p>按创建时的节点和配置采样。启动后共用请求和存储预算。</p><button v-if="w.workbenchDraftScope.value.length" class="text-button" @click="w.monitorNodes.value=[...w.workbenchDraftScope.value]">按线路页筛选范围建草稿 · {{w.workbenchDraftScope.value.length}} 个节点</button><MonitorTransfer @imported="void reload()"/></div>
     <div v-if="!jobsReadAt&&!w.jobs.value.length" class="loading-state" :class="{'inline-warning':!!jobsError}" :role="jobsError?'alert':'status'">
       {{jobsError?'任务列表尚未读取，无法确认是否有任务。':'正在读取监测任务…'}}
     </div>

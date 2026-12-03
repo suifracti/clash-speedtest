@@ -3,6 +3,9 @@ import {afterEach,describe,expect,it,vi} from 'vitest'
 import {api} from '../api'
 import type {Attempt,NetworkPath,NodeOption} from '../domain'
 import AttemptObservation from '../components/home/AttemptObservation.vue'
+import {openWorkbenchEvidence} from '../components/home/openWorkbenchEvidence'
+import {attemptEvidence} from '../readingEvidence'
+import {scopeReading} from '../components/home/observationScope'
 import {attemptRounds,downloadComparison,type AttemptBusiness,type AttemptReading} from '../components/home/attemptObservation'
 import {oldDownload,oldService} from './fixtures/quality-evidence'
 
@@ -42,6 +45,30 @@ describe('整轮与单项阅读',()=>{
   expect(w.get('.attempt-curve').attributes('aria-label')).toBe('下载采样曲线 b')
   expect(w.get('[aria-label="选择 A 下载尝试"]').element).toHaveProperty('value','second')
   expect(w.text()).not.toContain('cross');w.unmount()
+ })
+ it('reads the whole linked round across pages, discards stale requests and preserves the shared service reader',async()=>{
+  const cf=service('cf','cloudflare_challenge',10,'manual-one','challenge'),sibling=service('second','gemini',10,'manual-one','unlocked')
+  const row=(t:Attempt)=>({...node,config_revision_key:t.config_revision_key,project:'service' as const,request_id:t.request_id,service_id:t.service_id,service:t,execution_state:t.execution_state,persistence_state:t.persistence_state})
+  const round={round_id:'manual-one',trigger_type:'manual' as const,state:'completed',started_at:cf.requested_at}
+  const apiRead=vi.spyOn(api,'manualRound')
+    .mockResolvedValueOnce({...round,items:[row(cf)],next_offset:50})
+    .mockResolvedValueOnce({...round,items:[row({...sibling,config_revision_key:'older'}),row(sibling)]})
+  const e={...attemptEvidence(node,'service',cf),serviceView:'service' as const}
+  const result=await openWorkbenchEvidence(e,[],[],()=>true)
+  expect(apiRead.mock.calls).toEqual([['manual-one',0],['manual-one',50]])
+  expect(result?.section).toBe('service')
+  expect(result?.attempts?.service?.b?.attempts.map(a=>a.attempt_id)).toEqual(['cf','second'])
+  expect(result?.attempts?.service?.focus?.attempt.attempt_id).toBe('cf')
+  let active=true
+  apiRead.mockImplementationOnce(async()=>{active=false;return {...round,items:[row(cf)],next_offset:50}})
+  expect(await openWorkbenchEvidence(e,[],[],()=>active)).toBeUndefined()
+  expect(apiRead).toHaveBeenCalledTimes(3)
+ })
+ it('counts an IPPure result with a refused CF subquery as a scope warning',()=>{
+  const a=service('pure','ippure_ip_quality',10,'one','profiled',{risk_score:'20',risk_direction:'lower_is_better',risk_scale_max:'100',cf_status:'HTTP 403'})
+  expect(scopeReading(node,'exit',{...node,attempts:[a]}).segment).toBe('warn')
+  const ok={...a,result:{...a.result!,details:{...a.result!.details,cf_status:'已取得',cf_risk_score:'10'}}}
+  expect(scopeReading(node,'exit',{...node,attempts:[ok]}).segment).toBe('good')
  })
  it('refuses differences for old budgets, different targets, path, source and revision',()=>{
   const a=download('a',10,'one'),b=download('b',9,'two')

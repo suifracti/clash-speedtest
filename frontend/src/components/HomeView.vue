@@ -396,6 +396,11 @@ const runNodes=computed(()=>w.selectedNodes.value.length?w.selectedNodes.value:v
 const airportNodes=computed(()=>w.proxyNodes.value.filter(n=>w.airportFilter.value==='all'||w.nodeAirportId(n)===w.airportFilter.value))
 const hiddenSelectedCount=computed(()=>w.selectedNodes.value.filter(n=>!visibleNodes.value.some(v=>key(v)===key(n))).length)
 const qualityFiltersPending=computed(()=>scopeReadPending.value||(qualityGate.value==='response'?!weeklyReady.value:(qualityGate.value!=='all'&&qualityGate.value!=='response'||qualitySort.value!=='existing')&&!allQualityReady.value))
+// Monitor drafts use the last resolved logical list, including off-screen rows.
+watch([visibleNodes,qualityFiltersPending,atHome],([nodes,pending,home])=>{
+ if(home)w.workbenchDraftScope.value=pending?[]:nodes
+},{immediate:true})
+onBeforeUnmount(()=>{w.workbenchDraftScope.value=[]})
 const filterRegions=computed(()=>[...new Set(airportNodes.value.map(nodeRegion))].sort())
 const filterProfiles=computed(()=>[...new Map(airportNodes.value.map(n=>[n.profile_id,sourceLabel(n)])).entries()])
 const protocolChoices=computed(()=>[...new Set(w.proxyNodes.value.map(n=>n.type))].sort())

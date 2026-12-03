@@ -119,7 +119,7 @@ const speed=(v:number|null)=>v===null?'—':v.toFixed(2)+' MiB/s'
   </tbody></table>
   <section v-if="focus" class="attempt-evidence" aria-label="单项原始证据">
    <header><strong>{{kind==='download'?'下载尝试':focus.attempt.rule.name||serviceID(focus.attempt)}} · 单项记录</strong><button class="hd-link" @click="emit('change',{focus:undefined})">清除单项观察</button></header>
-   <button v-if="focus.attempt.attempt_id&&!focus.attempt.attempt_id.startsWith('planned:')" class="hd-link" @click="emit('openEvidence',attemptEvidence(node,kind==='download'?'download':'service',focus.attempt,focus.round.linked?focus.round.id.slice(6):undefined))">查看原始记录</button>
+   <button v-if="focus.attempt.attempt_id&&!focus.attempt.attempt_id.startsWith('planned:')" class="hd-link" @click="emit('openEvidence',{...attemptEvidence(node,kind==='download'?'download':'service',focus.attempt,focus.round.linked?focus.round.id.slice(6):undefined),serviceView:kind==='download'?undefined:kind})">查看原始记录</button>
    <select aria-label="单项历史记录" :value="focus.attempt.attempt_id" @change="chooseFocus(($event.target as HTMLSelectElement).value)"><option v-for="entry in focusHistory" :value="entry.attempt.attempt_id" :key="entry.attempt.attempt_id">{{date(attemptObservedAt(entry.attempt))}} · {{status(entry.attempt)}} · {{entry.attempt.attempt_id.slice(-8)}}</option></select>
    <NodeExitSummary v-if="kind==='exit'" compact :attempts="[focus.attempt]" :node-scope="readerIdentity(node)"/>
    <details v-if="kind==='exit'"><summary>原始来源记录</summary><pre>{{JSON.stringify(focus.attempt,null,2)}}</pre></details>

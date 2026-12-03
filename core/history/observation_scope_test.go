@@ -61,7 +61,7 @@ func TestObservationScopeReturnsOnlyLatestEligibleEvidence(t *testing.T) {
 		if err := store.BeginPublicServiceAttempt(ctx, a.AttemptID, item.start); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.StagePublicServiceResult(ctx, a.AttemptID, "completed", PublicServiceMeasurement{Outcome: "matched", StartedAt: item.start, FinishedAt: item.observed, Details: map[string]string{"sample_unknown": "1", "sample_records": "large-samples", "provider_response_body": "private-body"}}); err != nil {
+		if err := store.StagePublicServiceResult(ctx, a.AttemptID, "completed", PublicServiceMeasurement{Outcome: "matched", StartedAt: item.start, FinishedAt: item.observed, Details: map[string]string{"sample_unknown": "1", "sample_records": "large-samples", "provider_response_body": "private-body", "cf_status": "HTTP 403", "cf_risk_score": "20"}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -79,6 +79,9 @@ func TestObservationScopeReturnsOnlyLatestEligibleEvidence(t *testing.T) {
 			if strings.Contains(string(data), absent) {
 				t.Fatal(absent)
 			}
+		}
+		if rows[0].Attempts[0].Result.Details["cf_status"] != "HTTP 403" || rows[0].Attempts[0].Result.Details["cf_risk_score"] != "20" {
+			t.Fatal("CF subquery status or score missing from summary")
 		}
 		if !strings.Contains(string(data), "later-observation") || !strings.Contains(string(data), "sample_unknown") {
 			t.Fatal(string(data))

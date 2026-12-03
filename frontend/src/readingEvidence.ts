@@ -9,6 +9,7 @@ export interface ReadingEvidence {
  source:'manual'|'monitor'
  observedAt:string
  targetId?:string
+ serviceView?:'service'|'exit'
  serviceId?:string
  attemptId?:string
  roundId?:string
