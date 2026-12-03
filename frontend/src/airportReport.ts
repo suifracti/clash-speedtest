@@ -5,14 +5,16 @@ import {activeLatencyTargets} from './latencyTargets'
 import {manualLatencyPoint,monitorLatencyPoints} from './presentation'
 import {latencyHistoryStats} from './latencyHistory'
 import {exitLanding} from './exitLanding'
+export function airportFailureKind(error:string){return /timeout|deadline|超时/i.test(error)?'超时':/dns|resolve|域名/i.test(error)?'DNS':/tls|certificate|证书/i.test(error)?'TLS':/refused|reset|connect|连接/i.test(error)?'连接失败':/HTTP/i.test(error)?'HTTP':'其他'}
+export function excludedFailure(error:string){return /cancel|not_executed|取消|未执行/i.test(error)}
 export function airportReport(nodes:NodeOption[],data:Record<string,QualityEvidence>){
  const rounds=new Map<string,{responses:number;samples:number}>(),failures=new Map<string,number>(),days=new Map<string,number[]>(),seen=new Set<string>()
  let incomplete=false
  function sample(id:string,round:string,at:string,success:boolean,ms:number,error=''){
-  if(seen.has(id)||/cancel|not_executed|取消|未执行/i.test(error))return;seen.add(id)
+  if(seen.has(id)||excludedFailure(error))return;seen.add(id)
   const count=rounds.get(round)||{responses:0,samples:0};count.samples++;if(success)count.responses++;rounds.set(round,count)
   if(success&&Number.isFinite(ms)){const day=shanghaiDay(new Date(at)),values=days.get(day)||[];values.push(ms);days.set(day,values)}
-  else if(!success){const kind=/timeout|deadline|超时/i.test(error)?'超时':/dns|resolve|域名/i.test(error)?'DNS':/tls|certificate|证书/i.test(error)?'TLS':/refused|reset|connect|连接/i.test(error)?'连接失败':/HTTP/i.test(error)?'HTTP':'其他';failures.set(kind,(failures.get(kind)||0)+1)}
+  else if(!success){const kind=airportFailureKind(error);failures.set(kind,(failures.get(kind)||0)+1)}
  }
  for(const node of nodes){const e=data[key(node)];if(!e){incomplete=true;continue};incomplete ||= !e.reads.latency.complete||!e.reads.monitor.complete
   for(const t of e.tests)for(const s of t.samples||[])sample(t.attempt_id+':'+s.seq+':'+s.target,t.attempt_id,s.timestamp,s.success,s.latency_ms,s.error)

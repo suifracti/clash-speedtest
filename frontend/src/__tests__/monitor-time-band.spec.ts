@@ -28,7 +28,7 @@ it('does not paint a partially read time slot as a complete successful observati
 it('matches the frozen account identity revision and key without borrowing another revision',async()=>{
  vi.mocked(api.monitorSamples).mockResolvedValue({items:[sample(10),sample(20,{config_revision_key:'older'}),sample(40,{profile_id:'account-b'}),sample(50,{node_key:'different'})],has_more:false,next_cursor:''})
  wrapper=mount(MonitorTimeBand,{props:{job}});await flushPromises()
- expect(wrapper.get('[role="img"]').attributes('aria-label')).toContain('1 个已读样本')
+ expect(wrapper.get('[role="group"]').attributes('aria-label')).toContain('1 个已读样本')
  expect(wrapper.text()).toContain('冻结配置')
 })
 it('shows unknown on an initial read failure instead of empty sampling slots',async()=>{
@@ -47,7 +47,7 @@ it('retains the last successful time window on refresh failure but clears it whe
  expect(cells().map(c=>c.attributes('title'))).toEqual(before)
  expect(wrapper.text()).toContain('上次成功读取')
  await wrapper.setProps({job:{...job,nodes:[{...node,config_revision_key:'new'}]}});await flushPromises()
- expect(wrapper.get('[role="img"]').attributes('aria-label')).toContain('0 个已读样本')
+ expect(wrapper.get('[role="group"]').attributes('aria-label')).toContain('0 个已读样本')
  expect(cells().filter(c=>c.classes().includes('unread'))).toHaveLength(48)
 })
 
@@ -56,4 +56,17 @@ it('keeps the boundary slot incomplete when another page can contain the same ti
  wrapper=mount(MonitorTimeBand,{props:{job}});await flushPromises()
  expect(cells()[47].classes()).toContain('unread')
  expect(cells()[47].attributes('title')).toContain('已读 1/1')
+})
+
+it('opens each real anomaly separately from its time slot, preserving unresolved run ownership',async()=>{
+ const a=sample(8,{sample_id:'without-run',run_id:undefined,success:false,error_detail:'timeout'})
+ const b=sample(9,{sample_id:'known-run',run_id:'run-b',success:false,error_detail:'DNS'})
+ vi.mocked(api.monitorSamples).mockResolvedValue({items:[a,b,sample(7),sample(6,{profile_id:'other',success:false})],has_more:false,next_cursor:''})
+ wrapper=mount(MonitorTimeBand,{props:{job}});await flushPromises()
+ expect(wrapper.findAll('.cst-band-strip>*')).toHaveLength(48)
+ await wrapper.get('.cst-band-strip button').trigger('click')
+ expect(wrapper.emitted('inspect')).toBeUndefined()
+ const actions=wrapper.findAll('.band-records>button');expect(actions).toHaveLength(2)
+ await actions[0]!.trigger('click');await actions[1]!.trigger('click')
+ expect(wrapper.emitted('inspect')).toEqual([[a],[b]])
 })

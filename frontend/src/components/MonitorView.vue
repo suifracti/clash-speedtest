@@ -5,6 +5,7 @@ import {api,request} from '../api'
 import {useWorkspace} from '../workspace'
 import {bytes,date,stateLabel,type MonitorJob,type NodeOption} from '../domain'
 import Icon from './Icon.vue'
+import {evidenceNode,monitorEvidence} from '../readingEvidence'
 import MonitorTimeBand from './MonitorTimeBand.vue'
 import MonitorTransfer from './MonitorTransfer.vue'
 import PeriodicSamplingPanel from './PeriodicSamplingPanel.vue'
@@ -20,7 +21,7 @@ const mode=ref<'jobs'|'auto'|'periodic'>('jobs')
 const autoState=ref<{status:AutoPickStatus|null;error:string}>({status:null,error:''})
 const periodicState=ref<{status:PeriodicSamplingStatus|null;error:string}>({status:null,error:''})
 const autoLabel=computed(()=>autoState.value.error?'状态需确认':!autoState.value.status?'读取中':autoState.value.status.running?'正在精选':autoState.value.status.config.enabled?'已启用计划':'未开启计划')
-const periodicLabel=computed(()=>periodicState.value.error?'状态需确认':!periodicState.value.status?'读取中':periodicState.value.status.pause_reason?'保护暂停':periodicState.value.status.running?'巡检中':'未启动')
+const periodicLabel=computed(()=>periodicState.value.error?'状态需确认':!periodicState.value.status?'读取中':periodicState.value.status.pause_reason?'保护暂停':periodicState.value.status.running?'巡检中':periodicState.value.status.config.enabled?'计划已启用 · 当前未运行':'未启动')
 const busyJobs=ref(new Set<string>()),actionErrors=ref<Record<string,string>>({}),actionWarnings=ref<Record<string,string>>({})
 const deleteErrors=ref<Record<string,string>>({})
 const remove=ref<MonitorJob|null>(null),budgetState=ref<ReadState>(initialReadState()),storageState=ref<ReadState>(initialReadState())
@@ -174,6 +175,7 @@ onBeforeUnmount(()=>{mounted=false;reloadGeneration++;runsGeneration++;clearInte
       </div>
       <div class="button-group">
         <button class="button ghost" :aria-busy="refreshing" @click="void reload()"><Icon name="refresh"/>{{refreshing?'刷新中…':'刷新'}}</button>
+        <button v-if="w.selectedNodes.value.length" class="button" @click="w.monitorNodes.value=[...w.selectedNodes.value]">为已选 {{w.selectedNodes.value.length}} 个节点建草稿</button>
         <button class="button primary" @click="w.page.value='home';w.multiSelect.value=true"><Icon name="plus"/>选节点创建</button>
       </div>
     </div>
@@ -195,7 +197,7 @@ onBeforeUnmount(()=>{mounted=false;reloadGeneration++;runsGeneration++;clearInte
           <small :class="{'inline-error':!!storageState.error}" :role="storageState.error?'alert':undefined">{{resourceMessage(storageState,'存储')}}</small>
         </div>
       </div>
-      <button class="text-button" @click="w.settingsSection.value='storage';w.page.value='settings'">调整监测与保存策略</button>
+      <div class="button-group"><button class="text-button" @click="w.settingsSection.value='monitor';w.page.value='settings'">调整请求预算</button><button class="text-button" @click="w.settingsSection.value='storage';w.page.value='settings'">调整监测与保存策略</button></div>
     </div>
     <p v-if="resourceWarning" class="inline-warning">{{resourceWarning}}</p>
     <nav class="monitor-modes" aria-label="自动运行方式">
@@ -207,7 +209,7 @@ onBeforeUnmount(()=>{mounted=false;reloadGeneration++;runsGeneration++;clearInte
     <div v-show="mode==='auto'" class="monitor-sampling-panel"><AutoPickCard @state="autoState=$event"/></div>
 
     <section v-show="mode==='jobs'" aria-label="节点监测任务">
-    <div class="monitor-task-tools"><p>每项任务使用创建时冻结的节点范围。</p><MonitorTransfer @imported="void reload()"/></div>
+    <div class="monitor-task-tools"><p>按创建时的节点和配置采样。启动后共用请求和存储预算。</p><button v-if="w.filteredNodes.value.length" class="text-button" @click="w.monitorNodes.value=[...w.filteredNodes.value]">按线路来源与筛选建草稿 · {{w.filteredNodes.value.length}} 个节点</button><MonitorTransfer @imported="void reload()"/></div>
     <div v-if="!jobsReadAt&&!w.jobs.value.length" class="loading-state" :class="{'inline-warning':!!jobsError}" :role="jobsError?'alert':'status'">
       {{jobsError?'任务列表尚未读取，无法确认是否有任务。':'正在读取监测任务…'}}
     </div>
@@ -232,7 +234,7 @@ onBeforeUnmount(()=>{mounted=false;reloadGeneration++;runsGeneration++;clearInte
           <span>{{job.sampling_tier==='focus'?'重点':job.sampling_tier==='sparse'?'稀疏':'常规'}}采样</span>
         <span class="monitor-next-run">下次运行 <time v-if="job.next_run_at" :datetime="job.next_run_at">{{new Date(job.next_run_at).toLocaleString('zh-CN',{hour12:false})}}</time><span v-else>—</span></span>
         </div>
-        <MonitorTimeBand :job="job"/>
+        <MonitorTimeBand :job="job" @inspect="s=>w.openEvidence(monitorEvidence(evidenceNode(s,s.display_name_snapshot),s))"/>
         <p v-if="job.blocked_reason||job.recovery_reason||job.persistence_error||job.storage_reason||job.budget_reason" class="inline-warning">
           {{job.blocked_reason||job.persistence_error||job.storage_reason||job.budget_reason||job.recovery_reason}}
         </p>

@@ -49,3 +49,13 @@ describe('monitor selection recovery',()=>{
     expect(w.monitorNodes.value).not.toBeNull()
   })
 })
+
+it('prefills both accounts with start and resume off, then cancels without a write',async()=>{
+ const w=attach()
+ expect(document.querySelectorAll('.monitor-group')).toHaveLength(2)
+ expect([...document.querySelectorAll<HTMLInputElement>('.monitor-create-switches input')].map(input=>input.checked)).toEqual([false,false])
+ ;(document.querySelector('dialog .modal-footer button') as HTMLButtonElement).click()
+ await flushPromises()
+ expect(w.monitorNodes.value).toBeNull();expect(api.createJob).not.toHaveBeenCalled();expect(api.jobAction).not.toHaveBeenCalled()
+ w.dispose()
+})

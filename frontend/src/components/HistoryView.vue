@@ -2,19 +2,23 @@
 import {partialLatencyError} from '../inspectorLatency'
 import {nodeDisplayName} from '../nodePresentation'
 import UiSelect from './UiSelect.vue'
-import {computed,onBeforeUnmount,ref,watch} from 'vue'
+import {computed,onBeforeUnmount,ref,shallowReactive,watch} from 'vue'
 import {api,request,saveFile} from '../api'
 import {useWorkspace} from '../workspace'
 import {date,stateLabel,type LatencyBatch,type ManualRoundSummary,type MonitorSample,type NodeOption} from '../domain'
 import {manualRoundCount,manualRoundLabel,manualRoundState} from '../measurementRounds'
+import {shanghaiDay} from '../usageDaily'
+import RecordFilters from './RecordFilters.vue'
 import LatencyReports from './LatencyReports.vue'
 import MeasurementRoundModal from './MeasurementRoundModal.vue'
 import HistoryAnalyticsPanel from './HistoryAnalyticsPanel.vue'
 import {compareLatencyItem,type LatencyDelta} from '../historyCompare'
 import {buildLatencyReport,latencyHttpNoticeDetails} from '../latencyReport'
+import {batchEvidence,evidenceNode,monitorEvidence} from '../readingEvidence'
 import Icon from './Icon.vue'
 import Modal from './Modal.vue'
 const w=useWorkspace(),tab=ref('batch'),batch=ref<LatencyBatch|null>(null),loading=ref(false),error=ref(''),nodeId=ref(''),profile=ref(''),target=ref(''),cursor=ref(''),hasMore=ref(false),samples=ref<MonitorSample[]>([]),facets=ref<{nodes:{node_key:string;node_identity_key:string;profile_id:string;display_name:string}[];profiles:string[];targets:string[]}>({nodes:[],profiles:[],targets:[]}),legacy=ref<Record<string,any>[]>([]),legacyDetail=ref<Record<string,any>|null>(null)
+const recordSource=ref(''),recordDay=ref(''),issuesOnly=ref(false)
 const reportVersion=ref(0)
 const manualRounds=ref<ManualRoundSummary[]>([]),manualBefore=ref(''),manualError=ref(''),readingManual=ref(false),manualDetail=ref<ManualRoundSummary>()
 let manualGeneration=0
@@ -46,7 +50,8 @@ const labels=computed(()=>Object.fromEntries(facets.value.profiles.map(id=>{cons
 const context=computed(()=>({since:since.value,until:until.value,hasMore:hasMore.value,error:error.value,loading:loading.value,profile:sampleProfile.value,identity:historicalNode.value?.node_identity_key||'',target:target.value}))
 const batchTests=computed(()=>batch.value?.items?.flatMap(i=>i.result?[i.result]:[])||[])
 const batchContext=computed(()=>{const times=batchTests.value.flatMap(t=>t.samples.map(s=>Date.parse(s.timestamp))).filter(Number.isFinite);return {since:new Date(times.length?Math.min(...times):Date.parse(batch.value?.requested_at||until.value)).toISOString(),until:new Date(times.length?Math.max(...times):Date.parse(batch.value?.requested_at||until.value)).toISOString(),hasMore:false}})
-let generation=0;const until=ref(new Date().toISOString()),since=computed(()=>new Date(Date.parse(until.value)-w.hours.value*3600000).toISOString())
+const sampleHours=ref(w.hours.value)
+let generation=0;const until=ref(new Date().toISOString()),since=computed(()=>new Date(Date.parse(until.value)-sampleHours.value*3600000).toISOString())
 async function refresh(){loading.value=true;error.value='';const gen=++generation,mode=tab.value;try{
   if(mode==='report'){reportVersion.value++;await loadManualRounds()}
   if(mode==='batch')await Promise.all([loadManualRounds(),api.batches().then(result=>{if(gen===generation)w.batches.value=(result||[]).map(b=>({...b,items:b.items||w.batches.value.find(old=>old.batch_id===b.batch_id)?.items}))})])
@@ -68,6 +73,7 @@ async function readSamples(append=false){
   cursor.value=result.next_cursor||''
  }catch(e){if(gen===generation)error.value=e instanceof Error?e.message:String(e)}finally{if(gen===generation)loading.value=false}
 }
+watch(tab,t=>{if(t==='batch'&&['monitor','auto'].includes(recordSource.value))recordSource.value=''})
 function cancelRead(){generation++;facetGeneration++;manualGeneration++;loading.value=false;facetLoading.value=false;readingManual.value=false;error.value=tab.value==='monitor'?'读取已取消；仅保留已读样本，统计不完整':'读取已取消；仅保留已读记录'}
 let detailGeneration=0
 function closeDetails(){detailGeneration++;batch.value=null;manualDetail.value=undefined;legacyDetail.value=null;olderLoaded.value=[];compareReading.value=false}
@@ -86,20 +92,23 @@ function batchStateTone(state:string){
  return ''
 }
 // 按天分组的时间线（上海时间）。
-const dayKey=(v:string)=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(v))
+const dayKey=(v:string)=>Number.isFinite(Date.parse(v))?shanghaiDay(new Date(v)):'日期未知'
 const timeOf=(v:string)=>new Date(v).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit'})
 const dayGroups=computed(()=>{
  const rows=[...w.batches.value.map(b=>({id:'latency:'+b.batch_id,at:b.requested_at,batch:b,round:null})),...manualRounds.value.map(r=>({id:'manual:'+r.round_id,at:r.started_at,batch:null,round:r}))]
  const today=dayKey(new Date().toISOString()),yesterday=dayKey(new Date(Date.now()-86400000).toISOString()),groups:{key:string;label:string;rows:typeof rows}[]=[]
  for(const row of rows.sort((x,y)=>Date.parse(y.at)-Date.parse(x.at))){
-  const k=dayKey(row.at);let g=groups.find(x=>x.key===k)
+  const k=dayKey(row.at)
+  if(recordDay.value&&recordDay.value!==k||recordSource.value&&recordSource.value!==(row.batch?'batch':'round'))continue
+  if(issuesOnly.value&&!(row.batch?batchStateTone(row.batch.state)==='bad'||batchStateTone(row.batch.state)==='warn'||batchAlertMeta(row.batch).issues||batchAlertMeta(row.batch).http:row.round?.state==='interrupted'))continue
+  let g=groups.find(x=>x.key===k)
   if(!g)groups.push(g={key:k,label:k===today?'今天':k===yesterday?'昨天':k.slice(5).replace('-','/'),rows:[]})
   g.rows.push(row)
  }
  return groups
 })
 // 「和上次比」：只读已列出的批次（按需读取详情并缓存），找到每个节点就停。
-const detailCache=new Map<string,LatencyBatch>(),olderLoaded=ref<LatencyBatch[]>([]),compareReading=ref(false),compareReadCount=ref(0),compareError=ref('')
+const detailCache=shallowReactive(new Map<string,LatencyBatch>()),olderLoaded=ref<LatencyBatch[]>([]),compareReading=ref(false),compareReadCount=ref(0),compareError=ref('')
 async function loadPrevious(current:LatencyBatch,token:number){
  compareReading.value=true;compareError.value='';compareReadCount.value=0;olderLoaded.value=[]
  const older=[...w.batches.value].filter(b=>b.batch_id!==current.batch_id&&Date.parse(b.requested_at)<Date.parse(current.requested_at)&&(b.target_id||'')===(current.target_id||'')).sort((x,y)=>Date.parse(y.requested_at)-Date.parse(x.requested_at))
@@ -125,12 +134,17 @@ function openFullBatchReport(){
  if(!batch.value)return
  w.openLatencyReport(batch.value,false,[batch.value,...olderLoaded.value])
 }
+function inspectBatchItem(item:NonNullable<LatencyBatch['items']>[number]){
+ if(item.result)w.openEvidence(batchEvidence(detailFromItem(item),item.result,item.batch_id,batch.value?.target_id))
+ else w.notify('这项没有已保存的观测记录')
+}
 function openNode(){const n=w.nodes.value.find(n=>n.profile_id+'|'+n.node_key===nodeId.value);if(n)w.inspectNode.value=n}
-watch(profile,()=>{monitorNode.value=''},{flush:'sync'});watch(tab,()=>{facetGeneration++;manualGeneration++;readingManual.value=false;closeDetails();void refresh()},{immediate:true});watch([profile,target,monitorNode,()=>w.hours.value],(_next,previous)=>{if(tab.value==='monitor'){until.value=new Date().toISOString();if(w.hours.value!==previous[3])void refresh();else void readSamples(false)}})
+watch(profile,()=>{monitorNode.value=''},{flush:'sync'});watch(tab,()=>{facetGeneration++;manualGeneration++;readingManual.value=false;closeDetails();void refresh()},{immediate:true});watch([profile,target,monitorNode,sampleHours],(_next,previous)=>{if(tab.value==='monitor'){until.value=new Date().toISOString();if(sampleHours.value!==previous[3])void refresh();else void readSamples(false)}})
 onBeforeUnmount(()=>{generation++;facetGeneration++;manualGeneration++;detailGeneration++})
 </script>
 <template><section class="page-view history-view"><div class="page-header history-top-bar"><div><h1>检测记录</h1><p>按检测轮次找记录，再查看节点与前次的差异。</p></div><div class="history-header-right"><button class="button ghost" :disabled="loading" @click="refresh"><Icon name="refresh"/>刷新</button></div></div><nav class="project-tabs history-sections" aria-label="记录类型"><button v-for="[id,label] in [['report','报告'],['batch','批量检测'],['node','节点记录'],['monitor','持续监测'],['legacy','旧版记录']]" :key="id" :aria-selected="tab===id" @click="tab=id">{{label}}</button></nav><p v-if="error" class="inline-error" role="alert">{{error}} <button class="text-button" :disabled="loading" @click="refresh">重新读取</button></p><p v-if="manualError&&(tab==='batch'||tab==='report')" class="inline-warning" role="alert">手动轮次读取失败：{{manualError}} <button class="text-button" :disabled="readingManual" @click="loadManualRounds()">重新读取轮次</button></p>
-<LatencyReports v-if="tab==='report'" :key="reportVersion" :manual-rounds="manualRounds" :manual-loading="readingManual" :manual-error="!!manualError" @open-round="openManualRound"/>
+<RecordFilters v-if="tab==='batch'||tab==='report'" v-model:source="recordSource" v-model:day="recordDay" v-model:issues="issuesOnly" :reports="tab==='report'"/>
+<LatencyReports :source="recordSource" :day="recordDay" :issues-only="issuesOnly" v-if="tab==='report'" :key="reportVersion" :manual-rounds="manualRounds" :manual-loading="readingManual" :manual-error="!!manualError" @open-round="openManualRound"/>
 <div v-if="tab==='batch'" class="cst-history" :class="{open:!!batch}">
  <div class="history-batches history-record-list cst-timeline">
   <section v-for="g in dayGroups" :key="g.key" class="cst-day">
@@ -144,15 +158,16 @@ onBeforeUnmount(()=>{generation++;facetGeneration++;manualGeneration++;detailGen
     </button>
    </template>
   </section>
-  <div v-if="!loading&&!readingManual&&!error&&!manualError&&!dayGroups.length" class="empty-state">还没有批量检测记录。</div>
+  <div v-if="!loading&&!readingManual&&!error&&!manualError&&!dayGroups.length" class="empty-state">{{recordSource||recordDay||issuesOnly?'已读目录中没有符合筛选的轮次。':'还没有批量检测记录。'}}</div>
  </div>
 <aside v-if="batch" class="cst-record" aria-label="批次记录单" @keydown.esc="closeDetails"><header class="cst-record-head"><div><h2>批次记录</h2><p class="muted">{{date(batch.requested_at)}} · {{batch.item_count}} 个节点 · {{stateLabel(batch.state)}}</p></div><div class="cst-record-head-actions"><button type="button" class="button primary small-btn" @click="openFullBatchReport">打开完整报告</button><button class="button ghost icon-button" aria-label="关闭记录单" @click="closeDetails"><Icon name="close"/></button></div></header>
 <section class="cst-record-compare"><h3>和上次比</h3><p class="muted small">{{compareReading?`正在读取更早的批次（已读 ${compareReadCount}）…`:compareError?'':`对比对象：已读取范围内同一节点、同一检测目标的最近一次记录（已读 ${compareReadCount} 个更早批次）`}}<span v-if="compareError" class="bad">更早批次读取失败：{{compareError}}</span></p><p class="muted small">下载与服务的“和上次比”请在节点记录详情中查看。</p></section>
-<div v-for="item in batch.items" :key="item.item_id" class="compact-row cst-record-item"><div class="record-node-label"><button class="text-button" @click="w.inspectNode.value=detailFromItem(item);closeDetails()">{{nodeDisplayName(item)}}</button><small title="账户名称按当前订阅显示">{{accountLabel(item.profile_id)}}</small></div><div class="button-group"><span>{{stateLabel(item.execution_state)}} · {{stateLabel(item.persistence_state)}}</span><button v-if="item.persistence_state==='failed'&&item.result" class="text-button" @click="retryBatchItem(item.item_id)">重试保存</button><small v-else-if="item.persistence_state==='failed'" class="warn">原结果无法恢复</small></div><p v-if="item.result" class="small muted">实际采样 {{item.result.total_samples}} 次 · 成功 {{item.result.success_samples}} 次</p><p v-if="deltas[item.item_id]" class="cst-delta" :class="deltas[item.item_id].tone">{{deltas[item.item_id].text}}<small v-if="deltas[item.item_id].previousAt"> · 上次 {{date(deltas[item.item_id].previousAt)}}</small></p><p v-if="partialLatencyError(item.result)" class="muted small">{{partialLatencyError(item.result)}}</p><p v-else-if="item.error_message||item.persistence_error" class="bad small">{{item.error_message||item.persistence_error}}</p></div>
+<div v-for="item in batch.items" :key="item.item_id" class="compact-row cst-record-item"><div class="record-node-label"><button class="text-button" :disabled="!item.result" @click="inspectBatchItem(item)">{{nodeDisplayName(item)}}</button><small title="账户名称按当前订阅显示">{{accountLabel(item.profile_id)}}</small></div><div class="button-group"><span>{{stateLabel(item.execution_state)}} · {{stateLabel(item.persistence_state)}}</span><button v-if="item.persistence_state==='failed'&&item.result" class="text-button" @click="retryBatchItem(item.item_id)">重试保存</button><small v-else-if="item.persistence_state==='failed'" class="warn">原结果无法恢复</small></div><p v-if="item.result" class="small muted">实际采样 {{item.result.total_samples}} 次 · 成功 {{item.result.success_samples}} 次</p><p v-if="deltas[item.item_id]" class="cst-delta" :class="deltas[item.item_id].tone">{{deltas[item.item_id].text}}<small v-if="deltas[item.item_id].previousAt"> · 上次 {{date(deltas[item.item_id].previousAt)}}</small></p><p v-if="partialLatencyError(item.result)" class="muted small">{{partialLatencyError(item.result)}}</p><p v-else-if="item.error_message||item.persistence_error" class="bad small">{{item.error_message||item.persistence_error}}</p></div>
 <HistoryAnalyticsPanel :samples="[]" :tests="batchTests" :context="batchContext"/><div class="button-group"><button class="text-button" @click="saveFile(JSON.stringify(batch,null,2),'speedtest-batch-history.json','application/json').catch(w.fail)">导出批次记录</button></div><details><summary>批次原始 JSON</summary><pre class="record-json">{{JSON.stringify(batch,null,2)}}</pre></details></aside><aside v-else-if="dayGroups.length" class="record-placeholder"><Icon name="history"/><h2>选择一轮检测</h2><p>查看实际采样、保存状态，以及同条件的前次记录。</p></aside></div><MeasurementRoundModal v-if="manualDetail" :key="manualDetail.round_id" :summary="manualDetail" @close="closeDetails"/>
 <button v-if="manualBefore&&(tab==='report'||tab==='batch'&&!batch)" class="button history-more" :disabled="readingManual" @click="loadManualRounds(true)">{{readingManual?'读取中…':'读取更早的手动轮次'}}</button>
-<div v-if="tab==='node'" class="settings-section"><h2>按节点查看三类检测</h2><p class="muted">延迟、下载和服务记录在节点详情中切换。</p><div class="inline-field"><UiSelect v-model="nodeId" aria-label="选择历史节点"><option value="">选择节点</option><option v-for="n in w.nodes.value" :key="n.profile_id+n.node_key" :value="n.profile_id+'|'+n.node_key">{{n.profile_name}} · {{nodeDisplayName(n)}}</option></UiSelect><button class="button primary" :disabled="!nodeId" @click="openNode">查看记录</button></div></div><template v-if="tab==='monitor'"><div class="history-filter-row"><label>历史范围<UiSelect v-model.number="w.hours.value"><option :value="6">最近 6 小时</option><option :value="24">最近 24 小时</option><option :value="168">最近 7 天</option><option :value="720">最近 30 天</option></UiSelect></label><label>订阅<UiSelect v-model="profile"><option value="">全部订阅</option><option v-for="id in facets.profiles" :key="id" :value="id">{{labels[id]||id}}</option></UiSelect></label><label>节点<UiSelect v-model="monitorNode" aria-label="监测历史节点"><option value="">全部节点</option><option v-for="n in facets.nodes.filter(n=>!profile||n.profile_id===profile)" :key="n.profile_id+n.node_identity_key+n.node_key" :value="facetNodeValue(n)" :disabled="!n.node_identity_key">{{nodeDisplayName(n)}}{{!n.node_identity_key?' · 身份缺失，暂不能检索':!w.nodes.value.some(current=>current.profile_id===n.profile_id&& current.node_identity_key===n.node_identity_key)?' · 历史节点（当前订阅中不存在）':''}}</option></UiSelect></label><label>目标<UiSelect v-model="target"><option value="">全部目标</option><option v-for="t in facets.targets" :key="t" :value="t">{{t}}</option></UiSelect></label><button class="button ghost" @click="saveFile(JSON.stringify(samples,null,2),'speedtest-monitor-samples.json','application/json').then(saved=>{if(saved)w.notify('样本已导出')}).catch(w.fail)">导出已读样本</button></div><p v-if="facetLoading" class="small muted">读取历史筛选项…</p><p v-if="facetError" class="small warn" role="alert">筛选项读取失败：{{facetError}} <button class="text-button" @click="readFacets">重试筛选项</button></p><p v-if="facetsTruncated" class="small warn">筛选项已截断；节点／订阅／目标列表并非全部历史。</p><p class="small muted">机场标签仅为当前订阅归属，历史机场归属未记录；缺少历史身份的已删除节点暂不能检索。</p><HistoryAnalyticsPanel :samples="samples" :context="context" :profile-labels="labels"/><div class="history-sample-records" role="list" aria-label="持续监测样本">
+<div v-if="tab==='node'" class="settings-section"><h2>按节点查看三类检测</h2><p class="muted">延迟、下载和服务记录在节点详情中切换。</p><div class="inline-field"><UiSelect v-model="nodeId" aria-label="选择历史节点"><option value="">选择节点</option><option v-for="n in w.nodes.value" :key="n.profile_id+n.node_key" :value="n.profile_id+'|'+n.node_key">{{n.profile_name}} · {{nodeDisplayName(n)}}</option></UiSelect><button class="button primary" :disabled="!nodeId" @click="openNode">查看记录</button></div></div><template v-if="tab==='monitor'"><div class="history-filter-row"><label>历史范围<UiSelect v-model.number="sampleHours" aria-label="监测样本时间范围"><option :value="6">最近 6 小时</option><option :value="24">最近 24 小时</option><option :value="168">最近 7 天</option><option :value="720">最近 30 天</option></UiSelect></label><label>订阅<UiSelect v-model="profile"><option value="">全部订阅</option><option v-for="id in facets.profiles" :key="id" :value="id">{{labels[id]||id}}</option></UiSelect></label><label>节点<UiSelect v-model="monitorNode" aria-label="监测历史节点"><option value="">全部节点</option><option v-for="n in facets.nodes.filter(n=>!profile||n.profile_id===profile)" :key="n.profile_id+n.node_identity_key+n.node_key" :value="facetNodeValue(n)" :disabled="!n.node_identity_key">{{nodeDisplayName(n)}}{{!n.node_identity_key?' · 身份缺失，暂不能检索':!w.nodes.value.some(current=>current.profile_id===n.profile_id&& current.node_identity_key===n.node_identity_key)?' · 历史节点（当前订阅中不存在）':''}}</option></UiSelect></label><label>目标<UiSelect v-model="target"><option value="">全部目标</option><option v-for="t in facets.targets" :key="t" :value="t">{{t}}</option></UiSelect></label><button class="button ghost" @click="saveFile(JSON.stringify(samples,null,2),'speedtest-monitor-samples.json','application/json').then(saved=>{if(saved)w.notify('样本已导出')}).catch(w.fail)">导出已读样本</button></div><p v-if="facetLoading" class="small muted">读取历史筛选项…</p><p v-if="facetError" class="small warn" role="alert">筛选项读取失败：{{facetError}} <button class="text-button" @click="readFacets">重试筛选项</button></p><p v-if="facetsTruncated" class="small warn">筛选项已截断；节点／订阅／目标列表并非全部历史。</p><p class="small muted">机场标签仅为当前订阅归属，历史机场归属未记录；缺少历史身份的已删除节点暂不能检索。</p><HistoryAnalyticsPanel :samples="samples" :context="context" :profile-labels="labels"/><div class="history-sample-records" role="list" aria-label="持续监测样本">
   <article v-for="s in samples" :key="s.sample_id" class="history-sample-record" role="listitem">
+    <button class="text-button" @click="w.openEvidence(monitorEvidence(evidenceNode(s,s.display_name_snapshot),s))">查看原始样本</button>
     <header class="history-sample-head">
       <time class="history-sample-time">{{date(s.timestamp)}}</time>
       <div class="history-sample-node"><strong>{{nodeDisplayName({display_name:s.display_name_snapshot})}}</strong><small>配置 {{s.config_revision_key?.slice(-8)||'旧版'}}</small></div>

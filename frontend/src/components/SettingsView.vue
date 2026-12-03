@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SiteDisplayPicker from './SiteDisplayPicker.vue'
 import UnlockRegionEditor from './UnlockRegionEditor.vue'
 import {unlockGroups,applicableRegions} from '../unlock'
 import UiSelect from './UiSelect.vue'
@@ -107,13 +108,17 @@ onMounted(load)
             <strong>深色</strong><small>保留对比与状态层级</small>
           </button>
         </div></section>
+        <section v-show="settingSection==='appearance'" class="settings-section"><h2>线路列表<span class="cst-effect now">立即生效</span></h2>
+          <div class="preferences-reading"><div><strong>列表密度</strong><nav class="view-switch" aria-label="列表密度"><button :aria-pressed="!w.detailedReading.value" @click="w.detailedReading.value=false">紧凑</button><button :aria-pressed="w.detailedReading.value" @click="w.detailedReading.value=true">详细</button></nav></div>
+          <div><strong>显示站点</strong><SiteDisplayPicker v-model="w.displayTargets.value"/></div></div>
+          <p class="section-note">站点选择影响线路列表的显示列。检测计划单独选择目标。</p></section>
         <section v-if="settings" v-show="settingSection==='appearance'" class="settings-section"><h2>打开链接<span class="cst-effect">保存后生效</span></h2><label class="form-stack">首选浏览器<UiSelect v-model="settings.preferred_browser"><option value="auto">自动</option><option value="default">系统默认</option><option value="chrome">Chrome</option><option value="edge">Edge</option></UiSelect></label><p class="section-note">{{desktop()?'由桌面端按可用浏览器打开链接。':'Web 模式由当前浏览器处理链接；此偏好供桌面端使用。'}}</p></section>
       </div>
       <template v-if="settings">
         <UnlockRegionEditor v-show="settingSection==='services'" v-model="settings.unlock_service_regions!" v-model:skip="settings.skip_by_applicable_regions" :catalog="w.catalog.value"/>
         <section v-show="settingSection==='connection'" class="settings-section clash-connection-settings"><div class="section-heading"><h2>Clash 内核连接<span class="cst-effect">保存后生效</span></h2></div><label>连接方式<UiSelect v-model="settings.clash_connection!.mode"><option value="auto">自动连接</option><option value="tcp">TCP 地址</option></UiSelect></label><p v-if="settings.clash_connection?.mode==='auto'" class="section-note">自动使用默认 socket（/var/run/clash-verge-service/users/&lt;uid&gt;/verge-mihomo.sock）或本机 Clash Verge 控制地址。</p><div v-else class="form-grid"><label>TCP 地址<input v-model="settings.clash_connection!.endpoint" placeholder="127.0.0.1:9090" autocomplete="off"></label><label>Secret 密码<input v-model="settings.clash_connection!.secret" type="password" autocomplete="new-password"></label></div></section>
         <div class="settings-control-grid">
-        <section v-show="settingSection==='monitor'" class="settings-section"><div class="section-heading"><h2>监测请求<span class="cst-effect">保存后 · 影响下一轮</span></h2><span>配置请求预算</span></div><div class="form-grid"><label>最大并发请求<input v-model.number="settings.monitor_budget_max_concurrent" type="number" min="1" max="64" step="1"></label><label>单次响应读取上限 · KiB<input v-model.number="responseKiB" type="number" min="1" placeholder="尚未读取"></label></div><p class="section-note">保存仅更新请求预算；监测任务的启动与恢复由监测页操作。</p></section>
+        <section v-show="settingSection==='monitor'" class="settings-section"><div class="section-heading"><h2>监测请求<span class="cst-effect">保存后 · 影响下一轮</span></h2><button type="button" class="text-button" :disabled="settingsDirty" @click="w.page.value='monitor'">查看监测任务</button></div><div class="form-grid"><label>最大并发请求<input v-model.number="settings.monitor_budget_max_concurrent" type="number" min="1" max="64" step="1"></label><label>单次响应读取上限 · KiB<input v-model.number="responseKiB" type="number" min="1" placeholder="尚未读取"></label></div><p class="section-note">保存仅更新请求预算；监测任务的启动与恢复由监测页操作。</p></section>
         <section v-show="settingSection==='storage'" class="settings-section storage-settings">
           <div class="section-heading"><h2>历史容量与保留</h2><button class="button ghost" :disabled="storageLoading||busy" @click="refreshStorage">{{storageLoading?'读取容量中…':'刷新容量'}}</button></div>
           <div class="storage-ledger" :aria-busy="storageLoading">
@@ -163,3 +168,7 @@ onMounted(load)
 
 <style scoped>.preferences-view .notification-toggle,.preferences-view .credential-toggle{display:inline-flex;align-items:center;gap:8px;font-size:13px}.preferences-view .credential-toggle{margin:6px 0 12px}.preferences-view .notification-toggle input[type=checkbox],.preferences-view .credential-toggle input[type=checkbox]{width:16px;height:16px;min-height:0;padding:0;margin:0;flex:none}.notification-denied{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0;color:var(--cst-muted)}</style>
 <style scoped>.clash-connection-settings>label{display:block;max-width:340px}</style>
+
+<style scoped>
+.preferences-reading,.preferences-reading>div{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.preferences-reading{gap:14px 32px}.preferences-reading strong{font-size:13px}
+</style>

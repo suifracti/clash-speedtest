@@ -1,3 +1,5 @@
+import type {LatencyTest,MonitorSample} from './domain'
+import {attemptEvidence,latencyEvidence,monitorEvidence,type ReadingEvidence} from './readingEvidence'
 import {key,downloadReading,downloadSourceName,median,outcomeLabel,scope,type Attempt,type NodeScope,type NodeOption,type ServiceRule} from './domain'
 import {activeLatencyTargets} from './latencyTargets'
 import {attemptObservedAt,latestServices,qualityGroups,type QualityEvidence,type QualityGroup} from './nodeQuality'
@@ -23,7 +25,7 @@ export interface Candidate {
  node:NodeOption;region:string;condition:string;score:number;basis:string;count:number;at:string
  comparable?:boolean;responseRate?:number;jitter?:number;downloadKind?:'stable'|'full'|'partial'
  siteCount?:number;respondingSites?:number;blockedSites?:string[];cfChallenge?:CfChallengeHint;purity?:PurityHint
- inspectionScope?:NodeScope;inspectionServiceId?:string;inspectionTargetId?:string;configuration:'current'|'historical'|'mixed'|'unknown'
+ inspectionEvidence?:ReadingEvidence;inspectionScope?:NodeScope;inspectionServiceId?:string;inspectionTargetId?:string;configuration:'current'|'historical'|'mixed'|'unknown'
  aiEvidence?:AiEvidence;aiObservation?:boolean;airportId?:string
 }
 export function recommendationRegion(node:NodeOption){
@@ -44,7 +46,7 @@ export function recommendationService(options:ServiceRule[],purpose:ServicePurpo
 export function isRecommendation(candidate:Candidate){
  return candidate.configuration==='current'&&!candidate.aiObservation&&candidate.downloadKind!=='partial'&&!(candidate.blockedSites&&candidate.blockedSites.length)
 }
-interface EvidenceSource {record:NodeScope;at:string;serviceId?:string}
+interface EvidenceSource {record:LatencyTest|MonitorSample|Attempt;at:string;serviceId?:string;targetId?:string}
 // Bind navigation to the evidence used for this purpose, never to a timestamp
 // shared by unrelated probes. A query fixes the account; legacy missing identity
 // fields stay empty rather than borrowing the current configuration identity.
@@ -55,12 +57,18 @@ function provenance(node:NodeOption,sources:EvidenceSource[]){
  const current=scopes.some(matches),older=scopes.some(s=>!matches(s))
  const unknown=!scopes.length||scopes.some(s=>!s.node_key||!s.node_identity_key||!s.config_revision_key)
  const configuration:Candidate['configuration']=unknown?'unknown':current?(older?'mixed':'current'):'historical'
- return {inspectionScope:scopes[0],inspectionServiceId:ordered[0]?.serviceId,configuration}
+ const first=ordered[0],r=first?.record
+ const inspectionEvidence=r&&('sample_id' in r?monitorEvidence(node,r):'samples' in r?latencyEvidence(node,r,first.targetId):attemptEvidence(node,first.serviceId?'service':'download',r as Attempt))
+ if(inspectionEvidence){
+  inspectionEvidence.observedAt=first.at
+  if(first.serviceId)inspectionEvidence.serviceId=first.serviceId
+ }
+ return {inspectionEvidence,inspectionScope:scopes[0],inspectionServiceId:ordered[0]?.serviceId,configuration}
 }
 function dailySourcesForTarget(e:QualityEvidence,targetId:string,condition:string):EvidenceSource[]{
  return [
-  ...e.tests.flatMap(record=>qualityGroups([record],[],targetId).filter(g=>g.key===condition&&g.total>0).map(g=>({record,at:g.lastAt}))),
-  ...e.monitor.flatMap(record=>qualityGroups([],[record],targetId).filter(g=>g.key===condition&&g.total>0).map(g=>({record,at:g.lastAt}))),
+  ...e.tests.flatMap(record=>qualityGroups([record],[],targetId).filter(g=>g.key===condition&&g.total>0).map(g=>({record,at:g.lastAt,targetId}))),
+  ...e.monitor.flatMap(record=>qualityGroups([],[record],targetId).filter(g=>g.key===condition&&g.total>0).map(g=>({record,at:g.lastAt,targetId}))),
  ]
 }
 const observedTime=(at:string)=>Date.parse(at)||0

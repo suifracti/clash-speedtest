@@ -13,6 +13,7 @@ import SubscriptionUsageView from './SubscriptionUsageView.vue'
 import {airportAccounts,noticesForAccount,parseNoticeUsage,maintenanceNoticeLinks} from '../airportViewing'
 import {readUsage,usageRefreshError,shanghaiDay,shiftDay,type UsageSnapshot} from '../usageDaily'
 import UsageDays from './UsageDays.vue'
+const reportAccount=ref('all')
 const section=ref('manage'),vergeOpen=ref(false)
 const noticeBalances=ref<Record<string,number|undefined>>({})
 interface SourceDraft {kind:'airport'|'subscription';airportId?:string;airportName?:string;subId?:string;name:string;url:string;website_url:string;backup_url:string;note:string;needsSource:boolean;sourceReady:boolean}
@@ -200,7 +201,7 @@ onBeforeUnmount(()=>{disposed=true;editGeneration++;removeGeneration++;clearTime
     <div class="subscription-view-tabs" role="group" aria-label="机场订阅视图">
       <button class="button" :class="{active:section==='manage'}" :aria-pressed="section==='manage'" @click="section='manage'">账户台账</button>
       <button class="button" :class="{active:section==='usage'}" :aria-pressed="section==='usage'" @click="section='usage'">用量明细</button>
-      <button class="button" :class="{active:section==='report'}" :aria-pressed="section==='report'" @click="section='report'">体检</button>
+      <button class="button" :class="{active:section==='report'}" :aria-pressed="section==='report'" @click="reportAccount='all';section='report'">体检</button>
     </div>
     <div v-if="section==='manage'" class="button-group page-header-actions">
       <button v-if="refreshJob&&!refreshProgressVisible" class="button ghost" @click="refreshProgressVisible=true"><Icon name="refresh"/>查看刷新进度</button>
@@ -211,7 +212,7 @@ onBeforeUnmount(()=>{disposed=true;editGeneration++;removeGeneration++;clearTime
 </div>
 <ClashVergeImport v-if="vergeOpen" @close="vergeOpen=false"/>
 <SubscriptionUsageView v-if="section==='usage'"/>
-<AirportReport v-else-if="section==='report'" :initial-airport-id="focusedAirport?.id" @airport-change="viewingAirport=$event;search=''"/>
+<AirportReport v-else-if="section==='report'" :initial-airport-id="focusedAirport?.id" :initial-account-id="reportAccount" @airport-change="viewingAirport=$event;search=''"/>
 <template v-else>
 <div v-if="w.airports.value.length" class="account-register-summary" aria-label="账户台账概览">
   <div class="summary-stat-card">
@@ -272,6 +273,7 @@ onBeforeUnmount(()=>{disposed=true;editGeneration++;removeGeneration++;clearTime
     <div class="cst-ledger-expire"><small class="account-field-label">到期时间</small><template v-if="s.usage?.expire"><strong :class="expireTone(s.usage.expire)">{{expireLabel(s.usage.expire)}}</strong><small>{{new Date(s.usage.expire*1000).toLocaleDateString('zh-CN')}}</small></template><template v-else-if="noticeUsage(a,s).expireText"><strong>{{noticeUsage(a,s).expireText}}</strong><small>公告识别</small></template><template v-else-if="s.usage?.total!=null||noticeUsage(a,s).total!==undefined"><strong>未提供到期日</strong><small>有效期未知</small></template><small v-else class="muted">未提供</small></div>
     <UsageDays :airport-id="a.id" :subscription-id="s.id" :days="14" :refresh-version="w.usageRefreshVersion.value" chart @account="noticeBalances[s.id]=$event?.remaining"/>
     <div class="cst-ledger-actions">
+      <button class="text-button" type="button" @click="viewingAirport=a.id;reportAccount=s.id;section='report'">查看此账户体检</button>
       <button class="button" :disabled="!s.has_cache" title="在工作台把这个账户设为测量来源并查看节点" @click="browse(a,s)">选为测量来源</button>
       <button class="button ghost" :disabled="!!busy" aria-label="刷新用量" @click="refreshUsage(a,s)">刷新用量</button>
       <button class="button ghost" :disabled="!!busy" @click="openRequestSettings(a,s)">请求设置</button>

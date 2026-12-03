@@ -88,8 +88,9 @@ it('filters the report and ranking together, sorts rows and opens the inspector'
  const settings=vi.spyOn(api,'settings').mockResolvedValue({} as never);vi.mocked(readQualityBatch).mockResolvedValue(evidence)
  const w=createWorkspace();w.airports.value=[{id:'a',name:'机场',subscriptions:[{id:'p',airport_id:'a'}]}] as never;w.nodes.value=nodes
  const wrapper=mount(AirportReport,{global:{provide:{[workspaceKey as symbol]:w},stubs:{TrendChart:true}}});await flushPromises()
- const selects=wrapper.get('.report-filters').findAllComponents(UiSelect)
- selects[0]!.vm.$emit('update:modelValue','JP');selects[1]!.vm.$emit('update:modelValue','专线');selects[2]!.vm.$emit('update:modelValue','Hysteria2');await flushPromises()
+ await wrapper.get('select[aria-label="体检地区"]').setValue('JP')
+ await wrapper.get('select[aria-label="体检线路"]').setValue('专线')
+ await wrapper.get('select[aria-label="体检协议"]').setValue('Hysteria2')
  expect(wrapper.get('.report-filters').text()).toContain('2 / 3 个节点')
  expect(wrapper.get('.report-metrics').text()).toContain('12/12 次');expect(wrapper.findAll('.rank-node').map(r=>r.text())).toEqual(['日本 · 02 · 专线','日本 · 01 · 专线'])
  expect(wrapper.find('th[aria-sort="ascending"]').exists()).toBe(false);expect(wrapper.get('thead').text()).toContain('轮数');expect(wrapper.findAll('.rank-table-wrap tbody tr')[0]!.findAll('td')[1]!.classes()).toContain('good');expect(wrapper.findAll('.rank-table-wrap tbody tr')[0]!.findAll('td')[2]!.text()).toBe('3');expect(wrapper.findAll('.rank-table-wrap tbody tr')[0]!.findAll('td')[4]!.text()).toBe('—')
@@ -221,4 +222,34 @@ it('flags divergent and single-source fallback purity nodes separately from clea
   await wrapper.get('.rank-filter-pill').trigger('click')
   expect(wrapper.findAll('.rank-node')).toHaveLength(2)
  }finally{wrapper.unmount();w.dispose();settings.mockRestore()}
+})
+
+it('keeps account balances, same-name nodes and real records separate inside a shared time interval',async()=>{
+ const w=createWorkspace(),at='2026-10-20T10:00:00Z'
+ w.airports.value=[{id:'a',name:'机场',subscriptions:['one','two'].map(id=>({id,name:id,airport_id:'a'}))}] as never
+ const nodes=['one','two'].map(id=>({profile_id:id,node_key:'same',node_identity_key:'same',config_revision_key:'r',display_name:'同名',type:'ss'}) as NodeOption)
+ w.nodes.value=nodes
+ const data=Object.fromEntries(nodes.map((n,i)=>[key(n),{tests:[{...n,config_revision_key:'old-'+i,node_key:'old-key-'+i,attempt_id:'attempt-'+i,requested_at:at,finished_at:at,total_samples:1,success_samples:i,
+  samples:[{seq:1,target:'https://www.gstatic.com/generate_204',timestamp:at,success:!!i,latency_ms:18,error:i?'':'timeout'}]}],monitor:[],services:[],reads:{latency:{complete:true},monitor:{complete:true}}}])) as unknown as Record<string,QualityEvidence>
+ vi.mocked(readQualityBatch).mockResolvedValueOnce(data)
+ vi.mocked(readUsage).mockResolvedValueOnce({accounts:nodes.map((n,i)=>({airport_id:'a',subscription_id:n.profile_id,account_key:n.profile_id,remaining:(i+1)*1024})),intervals:nodes.map((n,i)=>({account_key:n.profile_id,bytes:(i+1)*1024}))} as UsageReport)
+ const settings=vi.spyOn(api,'settings').mockResolvedValueOnce({} as never)
+ const view=mount(AirportReport,{global:{provide:{[workspaceKey as symbol]:w},stubs:{TrendChart:true}}})
+ try{
+  await flushPromises()
+  await view.get('.beat-cell').trigger('click')
+  const list=view.get('[aria-label="体检原始记录"]')
+  expect(list.text()).toContain('attempt-0');expect(list.text()).toContain('attempt-1')
+  await list.findAll('button').find(b=>b.text().includes('attempt-0'))!.trigger('click')
+  expect(w.inspectedEvidence.value).toMatchObject({node:{profile_id:'one',node_key:'old-key-0',config_revision_key:'old-0'},attemptId:'attempt-0'})
+  expect(w.inspectedEvidence.value?.roundId).toBeUndefined()
+  await view.get('select[aria-label="体检账户"]').setValue('two')
+  expect(view.find('[aria-label="体检原始记录"]').exists()).toBe(false)
+  expect(view.get('.health-account-ledger').text()).toContain('two');expect(view.get('.health-account-ledger').text()).not.toContain('one')
+  expect(view.find('.beat-cell').exists()).toBe(false);expect(view.findAll('.rank-node')).toHaveLength(1)
+  expect(view.get('.report-metrics').text()).toContain('1/1 次');expect(view.get('.report-metrics').text()).not.toContain('每 GB')
+  await view.get('select[aria-label="体检账户"]').setValue('one')
+  await view.findAll('button').find(b=>b.text()==='超时')!.trigger('click')
+  expect(view.get('.health-records').text()).toContain('attempt-0');expect(view.get('.health-records').text()).not.toContain('attempt-1')
+ }finally{view.unmount();w.dispose();settings.mockRestore()}
 })

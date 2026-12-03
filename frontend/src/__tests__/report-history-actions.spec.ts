@@ -18,6 +18,8 @@ afterEach(()=>{wrapper?.unmount();wrapper=undefined;w.dispose();document.body.in
 it.each([false,true])('opens removed report configuration with the correct source and report time: monitor=%s',async monitor=>{
  attach([old],monitor);(document.querySelector('[data-test="inspect"]') as HTMLButtonElement).click();await flushPromises()
  expect(w.inspectNode.value).toMatchObject({profile_id:'p',node_key:'n',node_identity_key:'i',config_revision_key:'old',historySource:monitor?'monitor':'manual',historyProject:'latency',historyTargetId:'google',historyUntil:'2026-10-01T08:01:01.000Z'})
+ expect(w.inspectedEvidence.value).toMatchObject({project:'latency',source:monitor?'monitor':'manual',node:{profile_id:'p',node_key:'n',node_identity_key:'i',config_revision_key:'old'},latency:{attempt_id:'old'},...(monitor?{runId:'b'}:{batchId:'b',attemptId:'old'})})
+
  expect(w.queueOpen.value).toBe(false);expect(w.plan.value).toBeNull()
 })
 it('does not silently export only the still-current subset of a saved report',async()=>{

@@ -115,10 +115,14 @@ function selectService(value:string|number){
  if(isServicePurpose(purpose))selectedServices.value[purpose]=String(value)
 }
 function projectFor(purpose:Purpose){return purpose==='daily'?'latency':purpose==='download'?'download':'service'}
+function evidenceLabel(c:Candidate){
+ const e=c.inspectionEvidence
+ if(!e)return '原始记录未定位'
+ const source=e.source==='monitor'?'监测样本':e.project==='latency'?'延迟检测':e.project==='download'?'下载检测':'服务检测'
+ return [source,e.targetId&&e.targetId!=='all'?e.targetId:e.serviceId].filter(Boolean).join(' · ')
+}
 function inspect(candidate:Candidate){
- const purpose=activePurpose.value
- w.hours.value=168;w.project.value=projectFor(purpose)
- w.inspectNode.value={...candidate.node,...candidate.inspectionScope,historyServiceId:candidate.inspectionServiceId,historyTargetId:purpose==='daily'?candidate.inspectionTargetId:undefined}
+ if(candidate.inspectionEvidence)w.openEvidence(candidate.inspectionEvidence)
 }
 function openInWorkbench(node:NodeOption){
  w.project.value=projectFor(activePurpose.value)
@@ -250,9 +254,9 @@ watch(historyScope,()=>void refresh(),{immediate:true})
           <small v-else-if="candidate.purity.singleFallback" class="candidate-rep-note">仅单站返回 · 谨慎参考</small>
          </div>
          <div class="candidate-foot">
-          <small><template v-if="activePurpose!=='ai'">{{candidate.count}} {{activePurpose==='daily'?'次采样':isServicePurpose(activePurpose)?'次规则通过':'次同条件读数'}} · </template>最近 {{date(candidate.at)}}<template v-if="secondPickNote(region.picks,index)"> · <em>{{secondPickNote(region.picks,index)}}</em></template></small>
+          <small><template v-if="activePurpose!=='ai'">{{candidate.count}} {{activePurpose==='daily'?'次采样':isServicePurpose(activePurpose)?'次规则通过':'次同条件读数'}} · </template>{{evidenceLabel(candidate)}} · {{date(candidate.at)}}<template v-if="secondPickNote(region.picks,index)"> · <em>{{secondPickNote(region.picks,index)}}</em></template></small>
           <div class="candidate-actions">
-           <button class="candidate-btn" @click="inspect(candidate)">查看记录</button>
+           <button class="candidate-btn" :disabled="!candidate.inspectionEvidence" @click="inspect(candidate)">查看记录</button>
            <button class="candidate-btn" @click="openInWorkbench(candidate.node)">在线路查看</button>
           </div>
          </div>
@@ -269,8 +273,8 @@ watch(historyScope,()=>void refresh(),{immediate:true})
      <div v-for="candidate in results.aiObservations" :key="key(candidate.node)">
       <strong>{{nodeRegionLabel(candidate.region)}} · {{nodeDisplayName(candidate.node)}}</strong>
       <p>{{candidate.basis}}</p>
-      <small>{{candidateSource(candidate.node)}} · {{date(candidate.at)}} {{configurationNote[candidate.configuration]}}</small>
-      <button class="candidate-btn" @click="inspect(candidate)">查看记录</button>
+      <small>{{candidateSource(candidate.node)}} · {{evidenceLabel(candidate)}} · {{date(candidate.at)}} {{configurationNote[candidate.configuration]}}</small>
+      <button class="candidate-btn" :disabled="!candidate.inspectionEvidence" @click="inspect(candidate)">查看记录</button>
      </div>
     </details>
 
