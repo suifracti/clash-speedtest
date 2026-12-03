@@ -1,17 +1,19 @@
 <script setup lang="ts">
+import {downloadCurveScale} from './home/downloadCurveScale'
 import DownloadAttemptCurve from './home/DownloadAttemptCurve.vue'
 import {unlockResult} from '../unlock'
 import {displayUnlockGroups} from '../unlockGroupStore'
 import UiSelect from './UiSelect.vue'
 import ServiceSamplingEvidence from './ServiceSamplingEvidence.vue'
 import {computed,ref,watch} from 'vue'
-import {bytes,date,downloadTarget,downloadReading,downloadAverageSpeed,downloadPeakSpeed,downloadTone,downloadOutcome,downloadConnectionSeconds,downloadSourceName,outcomeLabel,outcomeTone,stateLabel} from '../domain'
+import {bytes,date,downloadTarget,downloadReading,downloadAverageSpeed,downloadPeakSpeed,downloadTone,downloadOutcome,downloadConnectionSeconds,downloadSourceName,outcomeLabel,outcomeTone,stateLabel,type Attempt} from '../domain'
 import {attemptStatus,attemptTone,triggerLabel,downloadConditionLabel} from '../measurementRounds'
 import {monitorHTTPServices,type TrendPoint} from '../presentation'
 const phaseLabels:Record<string,string>={request_setup:'请求准备',address_resolution:'地址解析（可含缓存）',dns:'DNS 查询',connection:'到节点的连接',proxy_connect_and_handshake:'代理建连／握手（组合观测）',proxy_handshake:'代理协议握手',tls:'目标 TLS',response_headers:'等待响应头',response_status:'HTTP 状态',response_body:'读取响应体',cancelled:'已取消',time_limit:'达到时间上限',local_egress:'本机出口',proxy_setup:'代理准备',application_exit:'应用退出',queue_wait_ns:'调度队列投递等待',download_exclusion_wait_ns:'下载／服务带宽互斥等待',admission_wait_ns:'启动资源等待',start_setup_ns:'启动与身份登记',network_ns:'测量总时长（不与阶段重复相加）',stage_save_lock_wait_ns:'暂存写锁等待',commit_save_lock_wait_ns:'保存写锁等待'}
-const props=defineProps<{point:TrendPoint;project:'download'|'service';embedded?:boolean}>()
+const props=defineProps<{point:TrendPoint;project:'download'|'service';embedded?:boolean;curveRecords?:Attempt[]}>()
 const search=ref(''),status=ref('all'),page=ref(1),pageSize=12
 const attempts=computed(()=>props.point.attempts||[])
+const curveScale=computed(()=>downloadCurveScale(props.curveRecords??attempts.value))
 const counts=computed(()=>({verification:attempts.value.filter(a=>unlockResult(a).state==='verification').length,partial:attempts.value.filter(a=>unlockResult(a).state==='partial').length,good:attempts.value.filter(a=>unlockResult(a).state==='available').length,warn:attempts.value.filter(a=>unlockResult(a).state==='unavailable').length,empty:attempts.value.filter(a=>unlockResult(a).state==='unknown').length}))
 const filtered=computed(()=>attempts.value.filter(a=>(status.value==='all'||unlockResult(a).state===({good:'available',warn:'unavailable',empty:'unknown',partial:'partial',verification:'verification'} as Record<string,string>)[status.value])&&(!search.value||(a.rule.name+' '+a.service_id+' '+(a.result?.summary||'')+' '+(a.result?.error_message||'')).toLowerCase().includes(search.value.trim().toLowerCase()))))
 const pageCount=computed(()=>Math.max(1,Math.ceil(filtered.value.length/pageSize))),visible=computed(()=>filtered.value.slice((page.value-1)*pageSize,page.value*pageSize))
@@ -66,7 +68,7 @@ watch(pageCount,count=>page.value=Math.min(page.value,count))
     <section v-if="project==='service'&&a.result?.details?.provider" class="ip-reputation-evidence"><p><a v-if="a.result.details.provider==='IPOK'" href="https://ipok.io/" target="_blank" rel="noopener noreferrer">IPOK</a><span v-else>{{a.result.details.provider}}</span> · {{a.result.details.ip_family||'地址族未知'}} · {{a.result.details.ip||'出口未确认'}}</p><p>厂商独立风险：{{a.result.details.risk_score??a.result.details.fraud_score??'未提供'}} · ASN {{a.result.details.asn||'未提供'}} · {{a.result.details.ip_type||'类型未知'}}</p><p>查询 {{date(String(a.result.details.query_at||''))}} · 本次出口观察 {{date(String(a.result.details.exit_observed_at||a.result.details.query_at||''))}} · {{a.result.details.cache_status==='hit'?'复用本地厂商结果缓存':'本次查询'}}</p><p class="small muted">{{a.result.details.data_freshness}} · {{a.result.details.exit_scope}}；信誉不等于实际业务可用。</p><p v-if="a.result.details.cache_save_error" class="warn">{{a.result.details.cache_save_error}}</p></section>
     <p v-if="a.result?.details?.drift_summary" :class="a.result.outcome==='flapping'?'warn':'small muted'">采样稳定性：{{a.result.details.sample_semantics_version==='2'?a.result.details.drift_summary:'旧版多次采样摘要；稳定性与出口变化尚未复核，原始摘要保留在详细返回中'}}<template v-if="a.result.details.observed_ips"> · 出口 IP：{{a.result.details.observed_ips}}</template><template v-if="a.result.details.observed_colos"> · 目标边缘机房：{{a.result.details.observed_colos}}</template></p>
     <p v-if="a.result?.summary">{{a.result.summary}}</p><p v-if="a.result?.error_message" :class="project==='download'?downloadTone(a):attemptTone(a)">{{a.result.error_message}}</p><p v-if="a.result?.http_status" class="small muted">HTTP {{a.result.http_status}}</p><p v-if="a.rule.success_criterion" class="small muted">判断依据：{{a.rule.success_criterion}}</p><p v-if="a.rule.target_url" class="small muted break-text">目标：{{project==='download'?downloadTarget(a):a.rule.target_url}}</p>
-    <details v-if="a.result?.samples?.length"><summary>下载采样 · {{a.result.samples.length}} 次</summary><DownloadAttemptCurve :attempt="a"/><div class="table-scroll"><table><thead><tr><th>已持续</th><th>瞬时速度</th><th>累计数据</th></tr></thead><tbody><tr v-for="(s,i) in a.result.samples" :key="i"><td>{{(s.elapsed_ns/1e9).toFixed(1)}} 秒</td><td>{{s.speed_mbps===undefined?'—':(s.speed_mbps/8).toFixed(2)+' MB/s'}}</td><td>{{bytes(s.cumulative_bytes)}}</td></tr></tbody></table></div></details>
+    <details v-if="a.result?.samples?.length"><summary>下载采样 · {{a.result.samples.length}} 次</summary><DownloadAttemptCurve :attempt="a" :scale="curveScale"/><div class="table-scroll"><table><thead><tr><th>已持续</th><th>瞬时速度</th><th>累计数据</th></tr></thead><tbody><tr v-for="(s,i) in a.result.samples" :key="i"><td>{{(s.elapsed_ns/1e9).toFixed(1)}} 秒</td><td>{{s.speed_mbps===undefined?'—':(s.speed_mbps/8).toFixed(2)+' MB/s'}}</td><td>{{bytes(s.cumulative_bytes)}}</td></tr></tbody></table></div></details>
     <details v-if="a.result?.details"><summary>服务详细返回</summary><pre>{{JSON.stringify(a.result.details,null,2)}}</pre></details>
   </details>
   </component>

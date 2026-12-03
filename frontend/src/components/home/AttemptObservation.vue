@@ -54,6 +54,7 @@ const choices=computed(()=>{
  for(const r of [a.value,b.value,props.reading.focus?.round])if(r&&!all.has(r.id))all.set(r.id,r)
  return [...all.values()]
 })
+const curveRecords=computed(()=>props.kind==='download'?choices.value.flatMap(r=>r.attempts):undefined)
 function choose(side:'a'|'b',id:string){
  const picked=id==='none'?null:choices.value.find(r=>r.id===id)
  emit('change',side==='a'?{a:picked??undefined,pairA:undefined}:{b:picked,pairB:undefined})
@@ -123,7 +124,7 @@ const speed=(v:number|null)=>v===null?'—':v.toFixed(2)+' MiB/s'
    <select aria-label="单项历史记录" :value="focus.attempt.attempt_id" @change="chooseFocus(($event.target as HTMLSelectElement).value)"><option v-for="entry in focusHistory" :value="entry.attempt.attempt_id" :key="entry.attempt.attempt_id">{{date(attemptObservedAt(entry.attempt))}} · {{status(entry.attempt)}} · {{entry.attempt.attempt_id.slice(-8)}}</option></select>
    <NodeExitSummary v-if="kind==='exit'" compact :attempts="[focus.attempt]" :node-scope="readerIdentity(node)"/>
    <details v-if="kind==='exit'"><summary>原始来源记录</summary><pre>{{JSON.stringify(focus.attempt,null,2)}}</pre></details>
-   <MeasurementResults v-else :point="observedPoint(focus.attempt,focus.round,kind)" :project="kind==='download'?'download':'service'" embedded/>
+   <MeasurementResults v-else :curve-records="curveRecords" :point="observedPoint(focus.attempt,focus.round,kind)" :project="kind==='download'?'download':'service'" embedded/>
    <button class="hd-link" @click="emit('change',{b:focus.round,pairB:focus.attempt.attempt_id})">按此轮对照全部项目</button>
   </section>
  </section>

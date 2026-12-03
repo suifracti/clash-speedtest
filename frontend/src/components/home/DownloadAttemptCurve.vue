@@ -1,26 +1,30 @@
 <script setup lang="ts">
 import {computed} from 'vue'
 import type {Attempt} from '../../domain'
-const props=defineProps<{attempt:Attempt}>()
+import {mibPerSecond,type DownloadCurveScale} from './downloadCurveScale'
+const props=defineProps<{attempt:Attempt;scale:DownloadCurveScale}>()
 const curve=computed(()=>{
- const samples=props.attempt.result?.samples||[]
- const points=samples.map(s=>({t:s.elapsed_ns/1e9,v:s.speed_mbps===undefined?null:s.speed_mbps*1e6/8/1048576}))
- const end=Math.max(0,...points.map(s=>s.t)),peak=Math.max(0,...points.map(s=>s.v??0))
- if(!end||!peak)return
- let move=true
- const path=points.map(p=>{
-  if(p.v===null||!Number.isFinite(p.t)||!Number.isFinite(p.v)){move=true;return ''}
-  const command=move?'M':'L';move=false
-  return command+(4+232*p.t/end).toFixed(2)+','+(48-44*p.v/peak).toFixed(2)
- }).join(' ')
- return {end,peak,path}
+ const path:string[]=[],isolated:{x:number;y:number}[]=[]
+ let segment:{x:number;y:number}[]=[]
+ function finish(){
+  if(segment.length===1)isolated.push(segment[0])
+  else segment.forEach((p,i)=>path.push((i===0?'M':'L')+p.x.toFixed(2)+','+p.y.toFixed(2)))
+  segment=[]
+ }
+ for(const s of props.attempt.result?.samples||[]){
+  const elapsed=s.elapsed_ns/1e9
+  if(!Number.isFinite(elapsed)||elapsed<0||s.speed_mbps===undefined||!Number.isFinite(s.speed_mbps)||s.speed_mbps<0){finish();continue}
+  segment.push({x:4+232*elapsed/props.scale.seconds,y:48-44*mibPerSecond(s.speed_mbps)/props.scale.mibPerSecond})
+ }
+ finish()
+ return path.length||isolated.length?{path:path.join(' '),isolated}:undefined
 })
 </script>
 <template>
  <figure v-if="curve" class="attempt-curve" :aria-label="'下载采样曲线 '+attempt.attempt_id">
-  <figcaption>瞬时速度 · 0–{{curve.peak.toFixed(2)}} MiB/s</figcaption>
-  <svg viewBox="0 0 240 52" role="img" aria-label="按实际经过时间排列的采样速度"><path d="M4 4 V48 H236" fill="none" stroke="var(--hd-line)"/><path :d="curve.path" fill="none" stroke="var(--hd-accent)" stroke-width="1.6"/></svg>
-  <small>0 至 {{curve.end.toFixed(2)}} 秒</small>
+  <figcaption>瞬时速度 · 统一刻度 0–{{scale.mibPerSecond}} MiB/s</figcaption>
+  <svg viewBox="0 0 240 52" role="img" aria-label="按实际经过时间排列的采样速度"><path d="M4 4 V48 H236" fill="none" stroke="var(--hd-line)"/><path :d="curve.path" fill="none" stroke="var(--hd-accent)" stroke-width="1.6"/><circle v-for="(p,i) in curve.isolated" :key="i" :cx="p.x" :cy="p.y" r="1.8" fill="var(--hd-accent)"/></svg>
+  <small>经过时间 · 0 至 {{scale.seconds}} 秒</small>
  </figure>
 </template>
 <style scoped>
