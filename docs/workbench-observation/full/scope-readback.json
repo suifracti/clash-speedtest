@@ -1,0 +1,199 @@
+{
+  "frontend": {
+    "declaredRevision": "b8907f212a4ba63d6fd8523707693e10f138747b",
+    "indexSHA256": "a22cd58f4a8a11b4cb1bf3dd45b9766c8a977818895b9cf1ced6676c31be9fd6",
+    "entry": "assets/index-ChWXeQp8.js",
+    "entrySHA256": "25c5ee2e59a9ac28acc5f8ae645d7f88868f80e74b386f22489e20f526905d31"
+  },
+  "backendRevision": "3efd33b788279ef39d3c7dcb1633004dbd9072d7",
+  "browser": "158.0.8127.89",
+  "readOnlyReplay": true,
+  "directoryEntries": 198,
+  "filteredIdentities": 184,
+  "detailsComparedByWindowDays": {
+    "1": {
+      "latency": {
+        "candidateSummary": {
+          "good": 0,
+          "warn": 0,
+          "bad": 0,
+          "empty": 184,
+          "unread": 0
+        },
+        "previousFullDetails": {
+          "good": 0,
+          "warn": 0,
+          "bad": 0,
+          "empty": 184,
+          "unread": 0
+        },
+        "segmentMismatch": 0,
+        "timeMismatch": 0
+      },
+      "download": {
+        "candidateSummary": {
+          "good": 0,
+          "warn": 0,
+          "bad": 0,
+          "empty": 184,
+          "unread": 0
+        },
+        "previousFullDetails": {
+          "good": 0,
+          "warn": 0,
+          "bad": 0,
+          "empty": 184,
+          "unread": 0
+        },
+        "segmentMismatch": 0,
+        "timeMismatch": 0
+      },
+      "service": {
+        "candidateSummary": {
+          "good": 0,
+          "warn": 0,
+          "bad": 0,
+          "empty": 184,
+          "unread": 0
+        },
+        "previousFullDetails": {
+          "good": 0,
+          "warn": 0,
+          "bad": 0,
+          "empty": 184,
+          "unread": 0
+        },
+        "segmentMismatch": 0,
+        "timeMismatch": 0
+      },
+      "exit": {
+        "candidateSummary": {
+          "good": 0,
+          "warn": 0,
+          "bad": 0,
+          "empty": 184,
+          "unread": 0
+        },
+        "previousFullDetails": {
+          "good": 0,
+          "warn": 0,
+          "bad": 0,
+          "empty": 184,
+          "unread": 0
+        },
+        "segmentMismatch": 0,
+        "timeMismatch": 0
+      }
+    },
+    "30": {
+      "latency": {
+        "candidateSummary": {
+          "good": 56,
+          "warn": 29,
+          "bad": 5,
+          "empty": 94,
+          "unread": 0
+        },
+        "previousFullDetails": {
+          "good": 56,
+          "warn": 29,
+          "bad": 5,
+          "empty": 94,
+          "unread": 0
+        },
+        "segmentMismatch": 0,
+        "timeMismatch": 0
+      },
+      "download": {
+        "candidateSummary": {
+          "good": 8,
+          "warn": 11,
+          "bad": 1,
+          "empty": 164,
+          "unread": 0
+        },
+        "previousFullDetails": {
+          "good": 8,
+          "warn": 11,
+          "bad": 1,
+          "empty": 164,
+          "unread": 0
+        },
+        "segmentMismatch": 0,
+        "timeMismatch": 0
+      },
+      "service": {
+        "candidateSummary": {
+          "good": 5,
+          "warn": 33,
+          "bad": 0,
+          "empty": 146,
+          "unread": 0
+        },
+        "previousFullDetails": {
+          "good": 5,
+          "warn": 33,
+          "bad": 0,
+          "empty": 146,
+          "unread": 0
+        },
+        "segmentMismatch": 0,
+        "timeMismatch": 0
+      },
+      "exit": {
+        "candidateSummary": {
+          "good": 0,
+          "warn": 19,
+          "bad": 8,
+          "empty": 157,
+          "unread": 0
+        },
+        "previousFullDetails": {
+          "good": 0,
+          "warn": 19,
+          "bad": 8,
+          "empty": 157,
+          "unread": 0
+        },
+        "segmentMismatch": 0,
+        "timeMismatch": 0
+      }
+    }
+  },
+  "windowChange": [
+    {
+      "step": "cold-24h",
+      "mountedRows": 7,
+      "summaryRead": 184,
+      "summaryTotal": 184,
+      "aggregateCalls": 3,
+      "aggregateMaxBatch": 64,
+      "aggregateNodes": 184,
+      "aggregateBytes": 38794,
+      "detailCalls": 93,
+      "detailNodes": 9,
+      "detailBytes": 8763
+    },
+    {
+      "step": "window-to-30d",
+      "mountedRows": 7,
+      "summaryRead": 184,
+      "summaryTotal": 184,
+      "aggregateCalls": 3,
+      "aggregateMaxBatch": 64,
+      "aggregateNodes": 184,
+      "aggregateBytes": 52208,
+      "detailCalls": 64,
+      "detailNodes": 7,
+      "detailBytes": 57758,
+      "detailIdentitiesOutsideColdOrMounted": 0
+    }
+  ],
+  "checks": {
+    "served-entry-sha": true,
+    "matched-mounted-identities": true,
+    "all-three-batches-aligned": true,
+    "window-change-no-range-wide-details": true,
+    "window-details-limited-to-cold-or-mounted": true
+  }
+}
