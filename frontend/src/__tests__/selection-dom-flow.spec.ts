@@ -22,7 +22,7 @@ function attach(nodes:NodeOption[]=[a,aTwo,b],selected:string[]=[]){
   w.nodes.value=nodes;w.selectedAirportIds.value=selected;w.catalog.value=[{service_id:'netflix_unlock',name:'Netflix',category:'Video',description:'',result_kind:'unlock',success_criterion:'',timeout_seconds:15}];w.serviceIds.value=['netflix_unlock']
   wrapper=mount(HomeView,{attachTo:document.body,global:{provide:{[workspaceKey as symbol]:w}}});return {w,wrapper}
 }
-async function button(container:DOMWrapper<Element>|VueWrapper,selector:string,label:string){const found=container.findAll(selector).find(b=>b.text()===label);expect(found,`button ${label}`).toBeDefined();await found!.trigger('click')}
+async function button(container:Pick<DOMWrapper<Element>,'findAll'>|VueWrapper,selector:string,label:string){const found=container.findAll(selector).find(b=>b.text()===label);expect(found,`button ${label}`).toBeDefined();await found!.trigger('click')}
 function dialog(){return new DOMWrapper(document.querySelector('dialog')!)}
 function airportInput(name:string){const label=Array.from(document.querySelectorAll('.airport-pick-list label')).find(e=>e.querySelector('strong')?.textContent===name)!;return new DOMWrapper(label.querySelector('input')!)}
 function nodeInput(view:VueWrapper,name:string){return view.get(`.hd-tr input[aria-label="选择 ${name}"]`)}
@@ -44,6 +44,7 @@ describe('node selection through DOM controls',()=>{
     w.services.value[key(a)]=[attempt]
     await flushPromises()
     const tipView=mount(GlobalChartTip)
+    if(project==='combined')await button(wrapper,'.density-switch button','详细')
     const trigger=wrapper.get(project==='combined'?'.hd-ov-svc-chip':'.hd-svc-item')
     const tip=()=>document.querySelector<HTMLElement>('.tip-unlock-detail')
     vi.useFakeTimers()
@@ -169,6 +170,22 @@ describe('node selection through DOM controls',()=>{
     expect(w.plan.value).toBeNull();expect(api.startLatency).not.toHaveBeenCalled();expect(api.startAttempt).not.toHaveBeenCalled()
   })
 
+  it('restores the exact row on Escape after navigating the inline reader and lets an open dialog close first',async()=>{
+    const {wrapper}=attach([a,aTwo],['airport-a']);await flushPromises()
+    const first=wrapper.get('.hd-node-open')
+    await first.trigger('click');await flushPromises()
+    await wrapper.get('button[aria-label="查看下一条节点"]').trigger('click');await flushPromises()
+    await wrapper.get('button[aria-label="查看上一条节点"]').trigger('click');await flushPromises()
+    const nested=document.createElement('dialog');nested.open=true;document.body.append(nested)
+    nested.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))
+    expect(wrapper.find('.hd-inspector').exists()).toBe(true)
+    nested.remove()
+    document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))
+    await flushPromises()
+    expect(wrapper.find('.hd-inspector').exists()).toBe(false)
+    expect(document.activeElement).toBe(first.element)
+  })
+
   it('reads adjacent nodes across pages in the opening order without changing the selected detection scope',async()=>{
     vi.stubGlobal('matchMedia',vi.fn(()=>({matches:true,addEventListener:vi.fn(),removeEventListener:vi.fn()})))
     window.localStorage.setItem('speedtest-page-size','10')
@@ -236,7 +253,7 @@ describe('node selection through DOM controls',()=>{
     const {w,wrapper}=attach([a],['airport-a']);w.displayTargets.value=['cloudflare','google'];await flushPromises()
     expect(w.jobs.value).toEqual([])
     expect(api.monitorSamples).toHaveBeenCalledWith(expect.objectContaining({profile_id:'sub-a-one',node_identity_key:'identity-a',config_revision_key:'revision-a',probe_type:'rtt',target:undefined,limit:480}))
-    expect(cells(wrapper)).toEqual(['—','超时','未测'])
+    await button(wrapper,'.density-switch button','详细');expect(cells(wrapper)).toEqual(['—','超时','未测'])
     expect(wrapper.find('.latency-combined').exists()).toBe(false)
     await wrapper.get('.hd-node').trigger('click');await flushPromises()
     expect(wrapper.findAll('.hd-latency .health-cell')).toHaveLength(0)
@@ -250,7 +267,7 @@ describe('node selection through DOM controls',()=>{
     expect(cells(wrapper)).toEqual(['—','未测','未测'])
     expect(wrapper.findAll('.health-cell.has-record')).toHaveLength(0)
   })
-  it('replays a station or all stations from the selected historical round and returns to the latest',async()=>{
+  it('pins A, B and independent station evidence without changing latest or task scope',async()=>{
     const {w,wrapper}=attach([a],['airport-a']);w.displayTargets.value=['cloudflare','google'];await flushPromises()
     const at='2026-11-19T01:10:00Z',cloudflare='https://speed.cloudflare.com/__down?bytes=1',google='https://www.gstatic.com/generate_204'
     const latency:LatencyTest={...a,node_type:a.type,attempt_id:'saved-test',requested_at:at,finished_at:at,latency_ms:70,status:'completed',total_samples:4,success_samples:3,failure_samples:1,persistence_state:'saved',samples:[
@@ -271,40 +288,42 @@ describe('node selection through DOM controls',()=>{
       {...a,request_id:'req',project:'latency',execution_state:'completed',persistence_state:'saved',latency},
     ]}]
     await flushPromises()
+    expect(wrapper.find('.response-stop').exists()).toBe(false)
+    await button(wrapper,'.density-switch button','详细')
     const station=wrapper.findAll('.response-stop')
-    expect(station).toHaveLength(2)
-    expect(station[0].findAll('.response-vertical i').map(bar=>bar.attributes('title'))).toEqual(['第 1 次 · 70 ms','第 2 次 · 超时'])
-    expect(station[1].findAll('.response-vertical i').map(bar=>bar.attributes('title'))).toEqual(['第 1 次 · 100 ms','第 2 次 · 35 ms'])
-    expect(station[0].findAll('.response-history button')).toHaveLength(3)
     const values=()=>wrapper.findAll('.response-stop strong').map(s=>s.text())
-    await station[0].findAll('.response-history button')[1].trigger('mouseenter')
-    await station[0].findAll('.response-history button')[1].trigger('focus')
-    expect(activeChartTip.value).toBeNull()
-    await station[0].findAll('.response-history button')[1].trigger('click');await flushPromises()
-    expect(values()).toEqual(['22 ms','35 ms'])
-    expect(station[0].get('.response-round small').text()).toBe('回看 1/1')
-    expect(station[0].findAll('.response-history button')[1].attributes('aria-pressed')).toBe('true')
-    expect(wrapper.find('.hd-inspector').exists()).toBe(false)
-    const whole=wrapper.findAll('.hd-round-history .response-history button')
-    expect(whole).toHaveLength(3)
-    await whole[1].trigger('click');await flushPromises()
-    expect(values()).toEqual(['22 ms','32 ms'])
-    expect(whole[1].attributes('aria-pressed')).toBe('true')
-    expect(wrapper.find('.hd-inspector').exists()).toBe(false)
-    await whole[0].trigger('click');await flushPromises()
-    expect(values()).toEqual(['19 ms','未测'])
-    expect(wrapper.get('.response-missing').text()).toBe('该轮未测')
-    await wrapper.get('.hd-round-review button').trigger('click');await flushPromises()
     expect(values()).toEqual(['70 ms','35 ms'])
-    expect(wrapper.find('.hd-round-review').exists()).toBe(false)
-    await station[0].get('.response-round').trigger('click');await flushPromises()
-    expect(wrapper.find('.round-summary').text()).toContain('已读 2 个站点')
-    expect(wrapper.findAll('.round-result strong').map(row=>row.text())).toEqual(['70 ms','超时','100 ms','35 ms'])
-    await station[0].findAll('.response-history button')[1].trigger('click');await flushPromises()
-    expect(wrapper.findAll('.round-result strong').map(row=>row.text())).toEqual(['22 ms','32 ms'])
-    w.project.value='combined';await flushPromises()
-    expect(wrapper.findAll('.hd-ov-cell')).toHaveLength(4)
-    expect(wrapper.get('.hd-ov-cell').text()).toContain('2/2 站响应')
+    const whole=wrapper.findAll('.hd-round-history .response-history button')
+    await whole[0].trigger('click');await flushPromises()
+    const compare=wrapper.get('.latency-reading')
+    expect(compare.get('.current-sites').text()).toContain('35 ms')
+    expect(compare.get('tbody').text()).toContain('该轮未测')
+    const bSelect=compare.get<HTMLSelectElement>('[aria-label="选择整轮 B"]')
+    const bValue=bSelect.element.value
+    expect(bValue).toContain('cloudflare-only')
+    await station[1].findAll('.response-history button')[0].trigger('click');await flushPromises()
+    expect(compare.get('.site-evidence').text()).toContain('32 ms')
+    expect(bSelect.element.value).toBe(bValue)
+    expect(values()).toEqual(['70 ms','35 ms'])
+    await button(compare,'.site-evidence button','按此轮对照所有站点')
+    expect(bSelect.element.value).toContain('older')
+    expect(compare.get('tbody').text()).toContain('不可比')
+    const aSelect=compare.get<HTMLSelectElement>('[aria-label="选择整轮 A"]')
+    await aSelect.setValue(bValue)
+    expect(compare.get('.current-sites').text()).toContain('35 ms')
+    w.project.value='combined';w.search.value='outside the scope';await flushPromises()
+    expect(wrapper.get('.hd-reader-notice').text()).toContain('筛选之外')
+    expect(aSelect.element.value).toBe(bValue)
+    expect(bSelect.element.value).toContain('older')
+    expect(compare.get('.site-evidence').text()).toContain('32 ms')
+    await button(compare,'.round-choices button','恢复 A 为最新')
+    await button(compare,'.round-choices button','清除 B')
+    expect(aSelect.element.value).toBe('')
+    expect(bSelect.element.value).toBe('none')
+    await button(compare,'.site-evidence button','清除单站观察')
+    expect(compare.find('.site-evidence').exists()).toBe(false)
+    expect(api.startLatency).not.toHaveBeenCalled()
+    expect(api.createJob).not.toHaveBeenCalled()
   })
   it('shows stopped HTTP monitoring in service and combined views without claiming catalog checks passed',async()=>{
     const google:MonitorSample={...a,sample_id:'http-google-1',run_id:'http-run-1',display_name_snapshot:a.display_name,timestamp:'2026-10-03T06:30:00Z',probe_type:'service_google',target:'https://www.google.com/generate_204',success:true,latency:80000000,ttfb:0,sampling_tier:'regular'}
@@ -455,30 +474,63 @@ describe('node selection through DOM controls',()=>{
     expect(nodeInput(wrapper,'美国 · Node B').element).toHaveProperty('checked',false)
   })
 
-  it('shows whole-round history marks, previous-round latency delta, and inline replay without opening inspector in combined overview mode',async()=>{
+  it('dates a durable manual round by the observed result and keeps a newer unexecuted round above an old successful site',async()=>{
+    const {wrapper,w}=attach([a],['airport-a'])
+    const start='2026-11-20T09:00:00Z',first='2026-11-20T10:00:00Z',finished='2026-11-20T12:00:00Z'
+    const google='https://www.gstatic.com/generate_204'
+    const old:LatencyTest={...a,node_type:a.type,attempt_id:'old',requested_at:start,finished_at:first,status:'completed',total_samples:1,success_samples:1,failure_samples:0,latency_ms:40,persistence_state:'saved',samples:[{seq:1,target:google,timestamp:first,latency_ms:40,success:true}]}
+    const recent={...old,attempt_id:'unexecuted',status:'not_executed',finished_at:finished,success_samples:0,total_samples:0,samples:[],error_message:'预检未通过'}
+    await flushPromises()
+    w.latency.value[key(a)]=[recent,old]
+    w.measurementRounds.value[key(a)]=[{round_id:'original-round',state:'finished',trigger_type:'manual',started_at:start,items:[{...a,project:'latency',request_id:'rq',execution_state:'not_executed',persistence_state:'saved',latency:recent}]}]
+    w.project.value='combined';await flushPromises()
+    expect(wrapper.get('.hd-ov-cell .hd-pill').text()).toBe('未执行')
+    expect(wrapper.get('.hd-ov-cell').text()).not.toContain('40 ms')
+    await wrapper.get('.hd-node-open').trigger('click');await flushPromises()
+    expect(wrapper.get('.current-sites').text()).toContain('未执行')
+    expect(wrapper.get('.current-sites').text()).not.toContain('40 ms')
+    w.project.value='latency';await flushPromises()
+    await button(wrapper,'.density-switch button','详细')
+    expect(wrapper.findAll('.response-stop strong').map(v=>v.text())).toEqual(w.displayTargets.value.map(()=>'未执行'))
+  })
+  it('reads the pinned RTT scope after changing hours outside the list, and shows the saved sample count',async()=>{
+    const {wrapper,w}=attach([a,aTwo],['airport-a'])
+    const at=new Date().toISOString()
+    const sample:MonitorSample={...a,display_name_snapshot:a.display_name,sample_id:'s',run_id:'r',timestamp:at,target:'https://www.gstatic.com/generate_204',probe_type:'rtt',success:true,latency:30e6,ttfb:0,sampling_tier:'normal',trigger_type:'scheduled'}
+    vi.mocked(api.monitorSamples).mockImplementation(async q=>({items:q.probe_type==='rtt'&&q.node_identity_key===a.node_identity_key?[sample]:[],has_more:false,next_cursor:''}))
+    await flushPromises();await wrapper.get('.hd-node-open').trigger('click');await flushPromises()
+    w.search.value='missing';await flushPromises()
+    vi.mocked(api.monitorSamples).mockClear()
+    w.hours.value=720;await flushPromises()
+    await button(wrapper,'.hd-reader-times button','持续监测');await flushPromises()
+    expect(api.monitorSamples).toHaveBeenCalledWith(expect.objectContaining({node_identity_key:a.node_identity_key,config_revision_key:a.config_revision_key,probe_type:'rtt'}))
+    expect(wrapper.get('.hd-monitor-reading').text()).toContain('1 条样本')
+    expect(api.createJob).not.toHaveBeenCalled()
+    vi.mocked(api.monitorSamples).mockResolvedValue({items:[],has_more:false,next_cursor:''})
+  })
+
+  it('compares verified like-for-like site latency in the combined list without replacing its latest observation',async()=>{
     const prevAt='2026-11-20T10:00:00Z',latestAt='2026-11-20T14:00:00Z',cf='https://speed.cloudflare.com/__down?bytes=1'
     const mkRound=(id:string,at:string,ms:number):LatencyTest=>({
-      ...a,attempt_id:id,display_name:a.display_name,node_type:a.type,requested_at:at,finished_at:at,status:'completed',
+      ...a,method:'https',method_version:3,source:'workbench_latency',target:cf,network_path:{method:'physical',node_server_ip:'192.0.2.7',interface:'fixture',dns_mode:'bound',dns_bind_verified:true,socket_bind_verified:true,tcp_bindings:1,udp_bindings:0,address_family:'ipv4',address_source:'A'},attempt_id:id,display_name:a.display_name,node_type:a.type,requested_at:at,finished_at:at,status:'completed',
       latency_ms:ms,total_samples:6,success_samples:6,failure_samples:0,persistence_state:'saved',
       samples:Array.from({length:6},(_,i)=>({seq:i+1,target:cf,timestamp:at,latency_ms:ms,success:true})),
     })
     const {w,wrapper}=attach([a],['airport-a'])
     w.project.value='combined'
     w.latency.value={[key(a)]:[mkRound('round-latest',latestAt,1157),mkRound('round-prev',prevAt,469)]}
+    w.batches.value=w.latency.value[key(a)].map(t=>({batch_id:t.attempt_id,request_id:t.attempt_id,target_id:'all',sample_count:6,timeout_seconds:5,requested_at:t.requested_at,state:'completed',item_count:1,items:[{...a,batch_id:t.attempt_id,item_id:t.attempt_id,execution_state:'completed',persistence_state:'saved',result:t}]}))
     await flushPromises()
-    expect(wrapper.find('.hd-round-history').exists()).toBe(true)
+    expect(wrapper.find('.hd-round-history').exists()).toBe(false)
+    expect(wrapper.get('.hd-ov-delta').text()).toContain('+688 ms')
+    await button(wrapper,'.density-switch button','详细')
     const marks=wrapper.findAll('.hd-round-marks button')
     expect(marks).toHaveLength(2)
+    await marks[0].trigger('click');await flushPromises()
     expect(wrapper.get('.hd-ov-val').text()).toBe('1157 ms')
-    expect(wrapper.get('.hd-ov-delta').text()).toBe('↑+688ms')
-    expect(wrapper.get('.hd-ov-delta').classes()).toContain('bad')
-    await marks[0]!.trigger('click');await flushPromises()
-    expect(wrapper.find('.hd-inspector').exists()).toBe(false)
-    expect(wrapper.get('.hd-ov-val').text()).toBe('469 ms')
-    expect(wrapper.get('.hd-ov-review-tag').text()).toBe('回看')
-    expect(wrapper.get('.hd-round-review').text()).toContain('回到最新')
-    await wrapper.get('.hd-round-review button').trigger('click');await flushPromises()
-    expect(wrapper.get('.hd-ov-val').text()).toBe('1157 ms')
-    expect(wrapper.find('.hd-ov-review-tag').exists()).toBe(false)
+    const reader=wrapper.get('.latency-reading')
+    expect(reader.get('.current-sites').text()).toContain('1157 ms')
+    expect(reader.get('tbody').text()).toContain('469 ms')
+    expect(reader.get('tbody').text()).toContain('+688 ms')
   })
 })

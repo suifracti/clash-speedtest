@@ -61,6 +61,22 @@ it('shares reversed overlapping quality reads, including nodes queued by the oth
  expect(readQualityMock.mock.calls.map(([n])=>key(n)).sort()).toEqual(five.map(key).sort())
 })
 
+it('rereads the complete status-filter scope after a saved observation invalidates its generation',async()=>{
+ let saved=false
+ readQualityMock.mockImplementation(async(node:NodeOption)=>saved&&node.node_key===fresh[0].node_key?evidence(node,42):emptyEvidence(node))
+ await attachSavedSnapshot()
+ w!.nodes.value=fresh.slice(0,2);await flushPromises()
+ await wrapper!.get('.scope-states button.empty').trigger('click');await flushPromises()
+ const before=readQualityMock.mock.calls.length
+ saved=true;vi.setSystemTime(new Date('2026-10-10T00:03:00Z'))
+ w!.mergeLatency(evidence(fresh[0],42).tests[0]);await flushPromises()
+ expect(readQualityMock.mock.calls.length).toBeGreaterThan(before)
+ expect(wrapper!.get('.scope-states button.unread b').text()).toBe('0')
+ expect(wrapper!.get('.scope-states button.good b').text()).toBe('1')
+ expect(wrapper!.get('.scope-states button.empty').attributes('aria-pressed')).toBe('true')
+ expect(api.startLatency).not.toHaveBeenCalled()
+})
+
 it('refreshes the completed saved round without a manual click, but not while the frozen plan is running',async()=>{
  let saved=false
  readQualityMock.mockImplementation(async(node:NodeOption,_since:string,until:string)=>saved&&Date.parse(until)>=Date.parse('2026-10-10T00:01:00Z')?evidence(node,980):emptyEvidence(node))
@@ -117,7 +133,7 @@ it('refreshes a later successful save without treating a failed save as saved ev
  let saved=false
  readQualityMock.mockImplementation(async(node:NodeOption)=>{const e=emptyEvidence(node);if(saved)e.downloads=[attempt];return e})
  const attempt:Attempt={...fresh[0],attempt_id:'new-download',request_id:'new-download',requested_at:'2026-10-10T00:01:00Z',finished_at:'2026-10-10T00:01:01Z',execution_state:'failed',persistence_state:'failed',rule:{method:'GET',target_url:'https://example.test/'},result:{outcome:'failed',bytes_read:0,error_message:'EOF',finished_at:'2026-10-10T00:01:01Z'}}
- await attachSavedSnapshot();w!.project.value='download';await flushPromises()
+ await attachSavedSnapshot();w!.project.value='download';await wrapper!.get('.hd-ins-tabs button:nth-child(3)').trigger('click');await flushPromises()
  w!.mergeAttempt('download',attempt);await flushPromises()
  expect(wrapper!.get('.hd-download').text()).toContain('EOF')
  vi.setSystemTime(new Date('2026-10-10T00:01:02Z'));saved=true
@@ -153,7 +169,7 @@ it('replaces a previous service success with the newly saved failure and rejects
  const old=emptyEvidence(fresh[0]);old.services=[service]
  const pending=new Promise<QualityEvidence>(resolve=>resolveOld=resolve)
  readQualityMock.mockImplementation(async()=>latest?{...emptyEvidence(fresh[0]),services:[{...service,attempt_id:'new-service',requested_at:'2026-10-10T00:01:00Z',execution_state:'failed',result:{outcome:'failed',bytes_read:0,finished_at:'2026-10-10T00:01:01Z'}}]}:pending)
- await attachSavedSnapshot();w!.catalog.value=[{service_id:'cloudflare_204',name:'Cloudflare 204',category:'基础网络',description:'',result_kind:'connectivity',success_criterion:'exact 204',timeout_seconds:10}];w!.displayServiceIds.value=['cloudflare_204'];w!.project.value='service';await flushPromises()
+ await attachSavedSnapshot();w!.catalog.value=[{service_id:'cloudflare_204',name:'Cloudflare 204',category:'基础网络',description:'',result_kind:'connectivity',success_criterion:'exact 204',timeout_seconds:10}];w!.displayServiceIds.value=['cloudflare_204'];w!.project.value='service';await wrapper!.get('.hd-ins-tabs button:nth-child(4)').trigger('click');await flushPromises()
  latest=true;vi.setSystemTime(new Date('2026-10-10T00:01:02Z'))
  w!.mergeAttempt('service',{...service,attempt_id:'new-service',requested_at:'2026-10-10T00:01:00Z',execution_state:'failed',result:{outcome:'failed',bytes_read:0,finished_at:'2026-10-10T00:01:01Z'}});await flushPromises()
  expect(wrapper!.get('.hd-service-row .unlock-state').text()).toContain('无法判断')

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,inject,ref,watch} from 'vue'
 import {useWorkspace} from '../../workspace'
-import {date,key,targets,type NodeOption,type Project} from '../../domain'
+import {date,key,stateLabel,targets,type NodeOption,type Project} from '../../domain'
 import {api,type ClashGroupOption,type ClashNodeStatus,type ClashSelectionResult,type ClashUsage} from '../../api'
 import {nodeAttrHints,nodeAttrMeaning,nodeDisplayName,nodeDisplayParts,protocolBadgeClass,regionBadgeClass} from '../../nodePresentation'
 import {manualLatencyPoint,monitorLatencyPoints,monitorHTTPServices,type TrendPoint} from '../../presentation'
@@ -10,6 +10,8 @@ import HealthBars from '../HealthBars.vue'
 import UnlockInspector from './UnlockInspector.vue'
 import {unlockSummaryFor} from '../../unlock'
 import {displayUnlockGroups} from '../../unlockGroupStore'
+import LatencyObservation from './LatencyObservation.vue'
+import {canonicalRound,readerIdentity,type ObservationReading,type ReaderTime} from './observationReading'
 import InspectorLatency from './InspectorLatency.vue'
 import {serviceIsProfile} from '../../sharedResults'
 import {exitLanding} from '../../exitLanding'
@@ -21,12 +23,12 @@ import RoundResults from '../RoundResults.vue'
 import InlineHistory from '../InlineHistory.vue'
 import TrendChart from '../TrendChart.vue'
 import Modal from '../Modal.vue'
-import {homeModelKey,latencyVerdict,toneLabel} from './homeModel'
+import {homeModelKey,toneLabel} from './homeModel'
 import {attemptObservedAt,downloadEvidence} from '../../nodeQuality'
 import {attemptStatus} from '../../measurementRounds'
-import {downloadReading,downloadAverageSpeed,downloadPeakSpeed,downloadSourceName,downloadConnectionSeconds} from '../../domain'
-const props=defineProps<{node:NodeOption;exitOnly?:boolean;clashUsage?:ClashUsage[];readOnly?:boolean;contextNotice?:string;autofocusTitle?:boolean}>()
-const emit=defineEmits<{(e:'select-project',id:Project|'exit'):void;(e:'refresh-clash-usage'):void;(e:'collapse'):void}>()
+import {downloadTone,downloadReading,downloadAverageSpeed,downloadPeakSpeed,downloadSourceName,downloadConnectionSeconds} from '../../domain'
+const props=defineProps<{reading?:ObservationReading;node:NodeOption;exitOnly?:boolean;clashUsage?:ClashUsage[];readOnly?:boolean;contextNotice?:string;autofocusTitle?:boolean}>()
+const emit=defineEmits<{(e:'change-reading',patch:Partial<ObservationReading>):void;(e:'refresh-clash-usage'):void;(e:'collapse'):void}>()
 const w=useWorkspace(),m=inject(homeModelKey)!
 const selectionAvailable=computed(()=>!props.readOnly&&w.proxyNodes.value.some(n=>key(n)===key(props.node)&&n.node_key===props.node.node_key))
 const inspector=ref<HTMLElement>()
@@ -56,13 +58,24 @@ async function confirmClashSelection(){
  catch(error){clashError.value=error instanceof Error?error.message:String(error)}finally{clashSelectBusy.value=false}
 }
 const reportFocus=computed(()=>w.latencyReportFocus.value?.nodeKey===key(props.node)?w.latencyReportFocus.value:undefined)
-const latencyFocus=ref<import('../../latencyHistory').LatencySeries[]|null>(null)
 const sites=computed(()=>targets.filter(t=>w.displayTargets.value.includes(t.id)))
 // 检查器默认跟随当前工作台项目，也可在右侧抽屉内独立切换（全部/延迟/下载/解锁/出口）而不切走左侧列表。
 type InspectorSection='combined'|'latency'|'download'|'service'|'exit'
-const project=computed(()=>w.project.value)
-const activeSection=ref<InspectorSection>(props.exitOnly?'exit':w.project.value)
-watch([()=>props.exitOnly,()=>w.project.value],([ex,p])=>{activeSection.value=ex?'exit':p})
+const fallbackReading=ref<ObservationReading>({section:props.exitOnly?'exit':w.project.value,time:'latest'})
+const readingState=computed(()=>props.reading??fallbackReading.value)
+const activeSection=computed(()=>readingState.value.section)
+const readingTimes:{id:ReaderTime;label:string}[]=[{id:'latest',label:'最新'},{id:'history',label:'历史对照'},{id:'monitor',label:'持续监测'}]
+function changeReading(patch:Partial<ObservationReading>){fallbackReading.value={...readingState.value,...patch};emit('change-reading',patch)}
+const readerPoints=computed(()=>m.sitePoints(props.node,'all'))
+const nodeJobs=computed(()=>w.jobs.value.filter(job=>job.nodes?.some(n=>readerIdentity({...n,profile_id:n.profile_id||job.profile_id})===readerIdentity(props.node))))
+const monitorPoints=computed(()=>readerPoints.value.filter(p=>p.source==='monitor'))
+const monitorRead=computed(()=>m.monitorData.value[key(props.node)]!==undefined)
+watch([()=>readerIdentity(props.node),activeSection,w.hours],()=>{
+ const kind=activeSection.value==='exit'?'service':activeSection.value
+ void w.ensureHistory([props.node],kind==='combined'?['latency','download','service']:[kind])
+ void w.loadMeasurementRounds([props.node])
+ void m.readQualityNodes([props.node])
+},{immediate:true})
 const showExit=computed(()=>activeSection.value==='exit'||activeSection.value==='combined')
 const shows=(p:Project)=>activeSection.value==='combined'||activeSection.value===p
 const landing=computed(()=>exitLanding(props.node,attempts.value))
@@ -71,9 +84,9 @@ const exitPath=computed(()=>pathSteps(w.localPosition.value||undefined,nodeEntry
 const pathNotice=computed(()=>mainlandNotice(entryCountry(nodeEntry.value),w.localPosition.value?.country_code))
 // 打开详情只读入口缓存；解析需要明确点击，不在浏览节点时补发 DNS。
 watch(()=>[key(props.node),activeSection.value],()=>{if(activeSection.value==='exit')void w.readEntries([props.node],false)},{immediate:true})
-const latencyVerdictValue=computed(()=>latencyVerdict((latencyFocus.value||latencySeries.value).map(s=>s.points.at(-1)),stableLatency(latencyFocus.value||latencySeries.value),m.weeklyStats.value[key(props.node)]?.allOld?null:m.weeklyStats.value[key(props.node)]?.all.responseRate,(latencyFocus.value||latencySeries.value).map(s=>s.name)))
+const latencyVerdictValue=computed(()=>m.rowVerdict(props.node,readerPoints.value.at(-1)))
 const serviceVerdict=computed(()=>unlockSummaryFor(displayUnlockGroups.value,w.catalog.value,id=>m.shownService(props.node,id),w.nodeUnlockRegion(props.node),w.skipByApplicableRegions.value,w.settings.value?.unlock_service_regions,landing.value.ipKind.type))
-const downloadVerdict=computed(()=>({tone:m.downloadMetricTone(props.node)||'empty',label:m.downloadMetric(props.node),detail:m.downloadMetricContext(props.node)}))
+const downloadVerdict=computed(()=>({tone:downloadLatest.value?downloadTone(downloadLatest.value):'empty',label:m.downloadMetric(props.node,downloadLatest.value??null),detail:downloadLatest.value?attemptStatus(downloadLatest.value,true):'无下载记录'}))
 const exitVerdict=computed(()=>({tone:landing.value.purity.tone!=='empty'?landing.value.purity.tone:landing.value.tone,label:landing.value.label,detail:landing.value.purity.title||landing.value.detail}))
 const inspectorTabs=computed(()=>[
  {id:'combined' as const,label:'全部',tone:'empty',title:'同屏查看该节点延迟、下载、解锁与出口'},
@@ -87,14 +100,14 @@ const exitHistoryServiceId=computed(()=>{
  const order=['ippure_ip_quality','ping0_ipv4','ipquery_ip_quality','iplogs_ip_quality','cloudflare_challenge','ping0_ipv6','cloudflare_trace']
  return order.find(id=>attempts.value.some(a=>(a.service_id||a.rule.service_id)===id))||'ippure_ip_quality'
 })
-function selectInspectorTab(id:InspectorSection){activeSection.value=id;if(m.hoverNode.value&&key(m.hoverNode.value)===key(props.node))m.closeHover()}
-const others=computed(()=>!props.exitOnly&&project.value==='combined'?[]:([
+function selectInspectorTab(id:InspectorSection){changeReading({section:id});if(m.hoverNode.value&&key(m.hoverNode.value)===key(props.node))m.closeHover()}
+const others=computed(()=>activeSection.value==='combined'?[]:([
  {id:'latency' as const,name:'延迟',v:latencyVerdictValue.value},
  {id:'download' as const,name:'下载',v:downloadVerdict.value},
  {id:'service' as const,name:'解锁',v:serviceVerdict.value},
  {id:'exit' as const,name:'出口与信誉',v:{tone:landing.value.tone,label:landing.value.label,detail:landing.value.detail}},
-]).filter(o=>o.id!==(props.exitOnly?'exit':project.value)))
-const runText=computed(()=>props.exitOnly?'检测出口与信誉':project.value==='combined'?'检测这个节点':m.runLabel(project.value))
+]).filter(o=>o.id!==activeSection.value))
+const runText=computed(()=>activeSection.value==='exit'?'检测出口与信誉':activeSection.value==='combined'?'检测这个节点':m.runLabel(activeSection.value))
 const attempts=computed(()=>[...new Map([...(m.qualityData.value[key(props.node)]?.services||[]),...(w.services.value[key(props.node)]||[])].map(a=>[a.attempt_id,a])).values()])
 const hasExitData=computed(()=>landing.value.exitKnown||landing.value.ipKind.measured||attempts.value.some(a=>serviceIsProfile(a)&&!!a.result))
 const readError=computed(()=>m.qualityErrors.value[key(props.node)])
@@ -181,7 +194,7 @@ function open(p:Project,point:TrendPoint,target?:string,serviceId?:string){m.ope
 const httpError=computed(()=>monitorHTTPServices.some(s=>m.monitorHTTPErrors.value[key(props.node)+':'+s.probeType]))
 const hasHTTP=computed(()=>m.httpPoints(props.node).length>0||httpError.value)
 function httpMetric(id:string){const p=m.httpPoints(props.node,id).at(-1);return p?p.tone==='good'?'HTTP 可达':'失败':'未测'}
-function run(){if(props.readOnly)return;m.closeHover();props.exitOnly?w.openReputationPlan([props.node]):w.openPlan([props.node])}
+function run(){if(props.readOnly)return;m.closeHover();activeSection.value==='exit'?w.openReputationPlan([props.node]):w.openPlan([props.node],activeSection.value)}
 </script>
 <template>
   <section ref="inspector" class="hd-inspector" :data-project="activeSection" :aria-label="nodeDisplayName(node)+' 详情'">
@@ -194,7 +207,7 @@ function run(){if(props.readOnly)return;m.closeHover();props.exitOnly?w.openRepu
       </div>
       <div class="hd-ins-actions">
         <label class="hd-reader-select" :title="selectionAvailable?'加入已选节点，之后可以比较或检测':'请先在当前机场范围中找到这条节点再勾选'"><input type="checkbox" aria-label="选择这个节点" :checked="w.selectedNodes.value.some(n=>key(n)===key(node)&&n.node_key===node.node_key)" :disabled="!selectionAvailable" @change="selectionAvailable&&w.toggleNode(node)">选中</label>
-        <button class="hd-btn primary" :disabled="readOnly||w.busy.value" :title="project==='combined'?'按组合检测配置这个节点':'只'+m.runLabel(project)+'，范围是这个节点'" @click="run"><Icon name="play"/>{{runText}}</button>
+        <button class="hd-btn primary" :disabled="readOnly||w.busy.value" :title="runText+' · 仅此节点'" @click="run"><Icon name="play"/>{{runText}}</button>
         <button class="hd-btn hd-use-clash" :disabled="readOnly||clashStatusLoading||!clashStatus?.loaded" :title="clashStatusLoading?'正在读取 Clash 状态…':clashStatus?.loaded?'选择 Clash 代理组路径':'Clash 当前没有加载这个节点'" @click="openClashDialog">{{clashStatusLoading?'读取 Clash…':'在 Clash 中使用'}}</button>
         <button class="hd-btn ghost icon hd-ins-collapse" title="收起详情，切换全宽列表" aria-label="收起详情面板" @click="emit('collapse')"><Icon name="close"/></button>
       </div>
@@ -205,9 +218,24 @@ function run(){if(props.readOnly)return;m.closeHover();props.exitOnly?w.openRepu
         <span>{{tab.label}}</span>
       </button>
     </nav>
+    <nav class="hd-reader-times" aria-label="阅读时间"><button v-for="item in readingTimes" :key="item.id" :aria-pressed="readingState.time===item.id" @click="changeReading({time:item.id})">{{item.label}}</button></nav>
     </div>
     <p v-if="contextNotice" class="hd-reader-notice" :class="{warn:readOnly}" role="status">{{contextNotice}}</p>
     <div v-if="activeSection!=='exit'" class="hd-ins-verdict" :class="verdict.tone"><strong>{{verdict.label}}</strong><span>{{verdict.detail}}</span></div>
+    <LatencyObservation v-if="shows('latency')" :points="readerPoints" :reading="readingState" :target-ids="w.displayTargets.value" :pending="m.historyPlaceholder(node,'latency')" @change="changeReading"/>
+    <section v-if="readingState.time==='monitor'" class="hd-ins-block hd-monitor-reading">
+      <h3>持续监测</h3>
+      <p v-if="w.jobsRead.value!=='ready'">任务状态尚未确认</p>
+      <p v-else-if="!nodeJobs.length">{{w.jobs.value.length?'没有匹配此节点配置的任务':'持续监测未启用'}}</p>
+      <p v-for="j in nodeJobs" :key="j.id"><strong>{{j.name}}</strong> · {{stateLabel(j.state)}}<template v-if="j.next_run_at"> · 下次 {{date(j.next_run_at)}}</template> {{j.blocked_reason||j.budget_reason||j.persistence_error}}</p>
+      <p v-if="m.monitorErrors.value[key(node)]">监测记录读取失败</p>
+      <p v-else-if="monitorPoints.length">已保存延迟监测 {{monitorPoints.length}} 轮 · {{date(monitorPoints[0].time)}} 至 {{date(monitorPoints.at(-1)?.time)}}</p>
+      <p v-else>{{monitorRead?'当前窗口没有已保存延迟监测样本':'延迟监测记录尚未读全'}}</p>
+      <button v-for="p in monitorPoints.slice(-6).reverse()" :key="p.id" class="hd-link" @click="changeReading({section:'latency',time:'history',b:p})">{{date(p.time)}} · {{p.monitorSamples?.length??'未知'}} 条样本</button>
+      <button class="hd-link" @click="w.page.value='monitor'">查看监测任务</button>
+    </section>
+    <InlineHistory v-if="readingState.time==='history'&&!shows('latency')" :node="node" :nodes="[node]" :project="activeSection==='download'?'download':'service'" source="manual" :target-ids="w.displayTargets.value" :service-ids="activeSection==='exit'?[exitHistoryServiceId]:m.displayServices.value.map(s=>s.service_id)"/>
+    <template v-if="readingState.time==='latest'">
     <nav v-if="activeSection==='combined'" class="hd-ins-quick-grid" aria-label="跳到节点检测记录">
       <button class="hd-ins-quick-cell" :class="latencyVerdictValue.tone" @click="jumpTo('latency')"><span>延迟</span><strong>{{latencyVerdictValue.label}}</strong></button>
       <button class="hd-ins-quick-cell" :class="downloadVerdict.tone" @click="jumpTo('download')"><span>下载</span><strong>{{downloadVerdict.label}}</strong></button>
@@ -229,10 +257,10 @@ function run(){if(props.readOnly)return;m.closeHover();props.exitOnly?w.openRepu
       </template>
     </div>
 
-    <div v-if="shows('latency')&&!(m.hoverMode.value==='latency'&&(showRound||showHistory))" class="hd-ins-block hd-latency">
-      <InspectorLatency :series="latencySeries" :node="node" :focus="reportFocus" :read-only="readOnly" :shared-clash-status="clashStatus" :shared-clash-loading="clashStatusLoading" use-shared-clash @round-change="latencyFocus=$event" @return-latest="w.latencyReportFocus.value=null"/>
+    <details v-if="shows('latency')&&!(m.hoverMode.value==='latency'&&(showRound||showHistory))" :open="!!reportFocus" class="hd-ins-block hd-latency"><summary>历史走势、配置与 Clash 对照</summary>
+      <InspectorLatency :series="latencySeries" :node="node" :focus="reportFocus" :read-only="readOnly" :shared-clash-status="clashStatus" :shared-clash-loading="clashStatusLoading" use-shared-clash @select-round="p=>changeReading({b:canonicalRound(readerPoints,p),time:'history'})" @return-latest="w.latencyReportFocus.value=null"/>
       <small v-if="m.monitorErrors.value[key(node)]" class="bad">监测记录读取失败</small>
-    </div>
+    </details>
 
     <div v-if="shows('download')" class="hd-ins-block hd-download">
       <h3>下载 <button class="hd-link" @click="openHistory('download',w.displayTarget.value)">记录</button></h3>
@@ -272,7 +300,8 @@ function run(){if(props.readOnly)return;m.closeHover();props.exitOnly?w.openRepu
       </template>
       <InlineHistory v-else :node="node" :nodes="m.visibleNodes.value" :project="m.hoverMode.value" :source="m.inlineHistorySource.value" :monitor-service-id="m.inlineHistorySource.value==='monitor'?m.hoverService.value:undefined" :anchor-service="m.inlineHistorySource.value==='manual'?historyService:undefined" :anchor-points="m.hoverPoints.value" :target-ids="w.displayTargets.value" :service-ids="m.displayServices.value.map(s=>s.service_id)"/>
     </div>
-    <nav v-if="others.length" class="hd-ins-others" aria-label="其他项目摘要"><span>其他项目</span><button v-for="o in others" :key="o.id" type="button" :title="'切到'+o.name+'：'+o.v.detail" @click="emit('select-project',o.id)"><small>{{o.name}}</small><strong :class="o.v.tone">{{o.v.label}}</strong></button></nav>
+    </template>
+    <nav v-if="others.length" class="hd-ins-others" aria-label="其他项目摘要"><span>其他项目</span><button v-for="o in others" :key="o.id" type="button" :title="'切到'+o.name+'：'+o.v.detail" @click="selectInspectorTab(o.id)"><small>{{o.name}}</small><strong :class="o.v.tone">{{o.v.label}}</strong></button></nav>
     <p class="hd-legend"><span class="good">{{toneLabel('good')}}</span><span class="warn">{{toneLabel('warn')}}</span><span class="bad">{{toneLabel('bad')}}</span><span class="empty">{{toneLabel('empty')}}</span></p>
     <Modal v-if="clashDialog" title="在 Clash 中使用这个节点" wide @close="clashDialog=false">
       <p class="clash-modal-note">切换只影响新连接；现有连接会继续使用原线路。</p>
@@ -305,6 +334,10 @@ function run(){if(props.readOnly)return;m.closeHover();props.exitOnly?w.openRepu
 </template>
 
 <style scoped>
+.hd-latency>summary{cursor:pointer;font-size:12px}.hd-latency[open]>summary{margin-bottom:10px}
+.hd-reader-times{display:flex;gap:12px;border-bottom:1px solid var(--hd-line);margin-top:6px}.hd-reader-times button{background:none;border:0;border-bottom:2px solid transparent;color:var(--hd-muted);padding:5px 2px;cursor:pointer;font-size:12px}.hd-reader-times button[aria-pressed=true]{border-color:var(--hd-accent);color:var(--hd-accent);font-weight:650}
+.hd-monitor-reading p{font-size:12px;overflow-wrap:anywhere}.latency-reading{order:-1}
+
 .hd-ins-tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;padding:3px;margin-top:8px;border:1px solid var(--hd-line);border-radius:10px;background:var(--hd-panel-2)}
 .hd-ins-tabs button{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:28px;padding:0 6px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--hd-muted);font-size:11.5px;font-weight:550;cursor:pointer;white-space:nowrap;transition:background .12s,color .12s,border-color .12s}
 .hd-ins-tabs button:hover{color:var(--hd-text);background:var(--cst-hover)}

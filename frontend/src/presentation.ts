@@ -2,14 +2,14 @@ import {latencyTargetId} from './latencyTargets'
 import {mainLatencyFailure} from './inspectorLatency'
 import {downloadGroup,serviceAvailability,serviceAvailabilitySummary} from './sharedResults'
 import {durableRoundPoints,linkedAttemptIDs,triggerLabel,downloadCondition,downloadConditionLabel,attemptTone,attemptStatus} from './measurementRounds'
-import {date,downloadSpeed,downloadTone,key,latencyFor,median,outcomeLabel,outcomeTone,sampleFor,targets,type Attempt,type LatencyTest,type MonitorSample,type NodeOption,type Project} from './domain'
+import {stateLabel,date,downloadSpeed,downloadTone,key,latencyFor,median,outcomeLabel,outcomeTone,sampleFor,targets,type Attempt,type LatencyTest,type MonitorSample,type NodeOption,type Project} from './domain'
 import type {MeasurementRound} from './domain'
 import {computed,type ComputedRef,type Ref} from 'vue'
 import type {Workspace} from './workspace'
 export type HealthTone='good'|'warn'|'bad'|'empty'
 export interface SamplePoint {id:string;time:string;value:number|null;tone:HealthTone;description:string;label:string;error?:string;note?:string;executionState?:'cancelled'|'not_executed'}
 export interface SampleGroup {id:string;name:string;target:string;value:number|null;samples:SamplePoint[]}
-export interface TrendPoint {id:string;time:string;value:number|null;tone:HealthTone;description:string;samples?:SamplePoint[];sampleGroups?:SampleGroup[];attempts?:Attempt[];trigger?:'manual'|'scheduled'|'diagnostic'|'auto_pick'|'unknown';planned?:number;conditionKey?:string;source?:'manual'|'monitor';monitorSamples?:MonitorSample[];latencyTests?:LatencyTest[];oldConfig?:boolean}
+export interface TrendPoint {id:string;time:string;value:number|null;tone:HealthTone;description:string;samples?:SamplePoint[];sampleGroups?:SampleGroup[];attempts?:Attempt[];trigger?:'manual'|'scheduled'|'diagnostic'|'auto_pick'|'unknown';planned?:number;conditionKey?:string;source?:'manual'|'monitor';monitorSamples?:MonitorSample[];latencyTests?:LatencyTest[];oldConfig?:boolean;executionState?:string;persistenceState?:string;latencyPlan?:{target:string;count:number;timeout:number}}
 export function latencySampleState(sample:LatencyTest['samples'][number]):{tone:HealthTone;executionState?:'cancelled'|'not_executed';error?:string;note?:string} {
  if(!sample.success&&sample.error?.includes('context canceled'))return {tone:'empty',executionState:'cancelled'}
  if(!sample.success&&(sample.error?.startsWith('未执行：物理出口')||/(?:^|:\s)ip version error$/i.test(sample.error||'')))return {tone:'empty',executionState:'not_executed'}
@@ -17,7 +17,16 @@ export function latencySampleState(sample:LatencyTest['samples'][number]):{tone:
  const http=sample.error?.match(/^HTTP (\d+)/)
  return http?{tone:'good',note:'已连通 · HTTP '+http[1]}:{tone:'good'}
 }
+export function unobservedState(point:TrendPoint|undefined) {
+  if(!point)return ''
+  const state=point.executionState
+  if(!point.samples?.length&&state&&state!=='completed'&&state!=='finished')return stateLabel(state)
+  if(point.samples?.length&&point.samples.every(s=>s.executionState==='cancelled'))return '已取消'
+  if(point.samples?.length&&point.samples.every(s=>s.tone==='empty'))return '未执行'
+  return ''
+}
 export function latencyPointLabel(point?:TrendPoint,target='all') {
+ const emptyState=unobservedState(point);if(emptyState)return emptyState
  if(point?.value!=null)return Math.round(point.value)+' ms'
  const samples=point?.sampleGroups?.filter(g=>target==='all'||latencyTargetId(g.target)===target).flatMap(g=>g.samples)||point?.samples||[]
  if(samples.length&&samples.every(s=>s.executionState==='cancelled'))return '已取消'
@@ -37,7 +46,7 @@ export function groupSamples(samples:(SamplePoint&{target:string})[]):SampleGrou
 }
 export function manualLatencyPoint(t:LatencyTest,target='cloudflare'):TrendPoint {
     const samples=sampleFor(t,target).slice().sort((a,b)=>a.seq-b.seq),count=samples.filter(s=>s.success).length
-    return {id:t.attempt_id,time:t.finished_at,value:latencyFor(t,target),tone:!samples.length||samples.every(s=>latencySampleState(s).tone==='empty')?'empty':!count?'bad':count<samples.length?'warn':'good',source:'manual',trigger:t.source?.startsWith('workbench_')?'manual':'unknown',latencyTests:[t],conditionKey:JSON.stringify([t.method||'unknown',t.method_version||'unknown',t.target||'legacy',t.network_path?.method||'unverified',t.network_path?.interface||'unknown',t.network_path?.dns_mode||'unknown',t.network_path?.dns_bind_verified??'unknown',t.network_path?.socket_bind_verified??'unknown',t.network_path?.address_family||'unknown',t.network_path?.address_source||'unknown']),
+    return {id:t.attempt_id,time:t.finished_at,value:latencyFor(t,target),tone:!samples.length||samples.every(s=>latencySampleState(s).tone==='empty')?'empty':!count?'bad':count<samples.length?'warn':'good',source:'manual',executionState:t.status,persistenceState:t.persistence_state,trigger:t.source?.startsWith('workbench_')?'manual':'unknown',latencyTests:[t],conditionKey:JSON.stringify([t.method||'unknown',t.method_version||'unknown',t.target||'legacy',t.network_path?.method||'unverified',t.network_path?.interface||'unknown',t.network_path?.dns_mode||'unknown',t.network_path?.dns_bind_verified??'unknown',t.network_path?.socket_bind_verified??'unknown',t.network_path?.address_family||'unknown',t.network_path?.address_source||'unknown']),
       description:date(t.finished_at)+' · '+(t.source||'来源未知')+' · '+(t.method||'方法未知')+' / v'+(t.method_version||'?')+' · '+(t.network_path?.interface||'出口未记录')+' · '+(t.status==='not_executed'?'未执行：'+(t.error_message||t.network_path?.failure_reason||'预检未通过')+' · ':'')+count+'/'+samples.length+' 样本成功',
       samples:samples.map<SamplePoint>((s,i)=>({id:t.attempt_id+':'+s.seq,time:s.timestamp,value:s.success?s.latency_ms:null,...latencySampleState(s),label:'第 '+(i+1)+' 次',description:'第 '+(i+1)+' 次采样 · '+date(s.timestamp)+' · '+(s.success?s.latency_ms+' ms':s.error||'失败')})),
       sampleGroups:groupSamples((t.samples||[]).slice().sort((a,b)=>a.seq-b.seq).map((s,i)=>({id:t.attempt_id+':'+s.seq+':'+(s.target||''),target:s.target||'',time:s.timestamp,value:s.success?s.latency_ms:null,...latencySampleState(s),label:'第 '+(i+1)+' 次',note:s.success?s.error:undefined,error:s.success?undefined:s.error||'失败',description:date(s.timestamp)+' · '+(s.success?s.latency_ms+' ms':s.error||'失败')})))}
@@ -80,7 +89,7 @@ export function monitorRoundPoints(samples:MonitorSample[]):TrendPoint[]{
   for(const sample of samples){if(sample.probe_type!=='rtt')continue;const id=sample.run_id||sample.sample_id;const group=rounds.get(id)||[];group.push(sample);rounds.set(id,group)}
   return Array.from(rounds,([id,group]):TrendPoint=>{
     const ordered=group.slice().sort((a,b)=>Date.parse(a.timestamp)-Date.parse(b.timestamp)||a.sample_id.localeCompare(b.sample_id)),successful=ordered.filter(s=>s.success)
-    return {id,time:ordered[ordered.length-1].timestamp,value:median(successful.map(s=>s.latency/1e6)),tone:ordered.every(s=>s.error_class==='not_executed')?'empty':!successful.length?'bad':successful.length<ordered.length?'warn':'good',conditionKey:JSON.stringify(['monitor-rtt-method-unrecorded',...new Set(ordered.map(s=>s.target))]),source:'monitor',trigger:ordered[0].trigger_type==='scheduled'?'scheduled':ordered[0].trigger_type==='manual'?'manual':'unknown',
+    return {id,monitorSamples:ordered,time:ordered[ordered.length-1].timestamp,value:median(successful.map(s=>s.latency/1e6)),tone:ordered.every(s=>s.error_class==='not_executed')?'empty':!successful.length?'bad':successful.length<ordered.length?'warn':'good',conditionKey:JSON.stringify(['monitor-rtt-method-unrecorded',...new Set(ordered.map(s=>s.target))]),source:'monitor',trigger:ordered[0].trigger_type==='scheduled'?'scheduled':ordered[0].trigger_type==='manual'?'manual':'unknown',
       description:date(ordered[ordered.length-1].timestamp)+' · '+triggerLabel(ordered[0].trigger_type)+' · 持续监测 RTT · 方法/出口未记录 · 目标 '+[...new Set(ordered.map(s=>s.target))].join('、')+' · 已读 '+successful.length+'/'+ordered.length+' 样本成功',
       samples:ordered.map<SamplePoint>((s,i)=>({id:s.sample_id,time:s.timestamp,value:s.success?s.latency/1e6:null,tone:s.error_class==='not_executed'?'empty':s.success?'good':'bad',label:'第 '+(i+1)+' 次',description:'第 '+(i+1)+' 次采样 · '+date(s.timestamp)+' · '+(s.success?(s.latency/1e6).toFixed(0)+' ms':s.error_detail||s.error_class||'失败')})),
       sampleGroups:groupSamples(ordered.map((s,i)=>({id:s.sample_id,target:s.target,time:s.timestamp,value:s.success?s.latency/1e6:null,tone:s.error_class==='not_executed'?'empty':s.success?'good':'bad',label:'第 '+(i+1)+' 次',note:s.success?s.error_detail:undefined,error:s.success?undefined:s.error_detail||s.error_class||'失败',description:date(s.timestamp)+' · '+(s.success?(s.latency/1e6).toFixed(0)+' ms':s.error_detail||s.error_class||'失败')})))}

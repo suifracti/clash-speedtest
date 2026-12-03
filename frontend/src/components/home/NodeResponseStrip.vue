@@ -4,10 +4,11 @@ import {date,targets,type NodeOption} from '../../domain'
 import {latencyFailureReason,latencySiteSamples} from '../../inspectorLatency'
 import {latencyPointLabel,type SamplePoint,type TrendPoint} from '../../presentation'
 import {computeTipAnchor,hideChartTip,showChartTip} from '../../chartTip'
+import {siteDifference,previousRound} from './observationReading'
 import {homeModelKey} from './homeModel'
 import {useWorkspace} from '../../workspace'
 import LatencyHistoryMarks from './LatencyHistoryMarks.vue'
-const props=defineProps<{node:NodeOption;detailed?:boolean;pendingLabel?:string;review?:{point:TrendPoint;target:string}}>()
+const props=defineProps<{node:NodeOption;detailed?:boolean;pendingLabel?:string}>()
 const emit=defineEmits<{round:[node:NodeOption,point:TrendPoint,target:string];history:[node:NodeOption,point:TrendPoint,target:string]}>()
 const m=inject(homeModelKey)!,w=useWorkspace()
 function sampleLabel(sample:SamplePoint,index:number){
@@ -28,20 +29,20 @@ function historyLabel(point:TrendPoint,target:string){
  return `${date(point.time)} · ${point.source==='monitor'?'持续监测':'手动检测'} · ${latencyPointLabel(point,target)}`
 }
 const sites=computed(()=>targets.filter(t=>w.displayTargets.value.includes(t.id)).map(t=>{
- const review=props.review&&(props.review.target==='all'||props.review.target===t.id)?props.review.point:undefined
- const point=m.latencyRowPoint(props.node,t.id,review),samples=latencySiteSamples(point,t.id)
+ const point=m.latencyRowPoint(props.node,t.id),samples=latencySiteSamples(point,t.id)
+ const rounds=m.sitePoints(props.node,'all')
+ const current=rounds.at(-1),previous=previousRound(rounds,current,[t.id])
+ const difference=previous?siteDifference(current,previous,t.id):''
  const history=props.detailed?m.sitePoints(props.node,t.id).filter(p=>latencySiteSamples(p,t.id).length).slice(-8):[]
  const httpCode=samples.map(s=>s.note?.match(/HTTP (\d+)/)?.[1]).find(Boolean)||''
  const httpCount=httpCode?samples.filter(s=>s.note?.includes('HTTP '+httpCode)).length:0
- return {...t,point,samples,history,review,httpCode,httpCount,
+ return {...t,point,samples,history,difference,httpCode,httpCount,
   text:props.detailed?latencyPointLabel(point,t.id):m.siteMetric(props.node,t.id),
-  context:props.detailed?(point?historyLabel(point,t.id):review?date(review.time)+' · 该轮未测此站':'本轮没有该站点的样本'):m.siteContext(props.node,t.id),
-  roundLabel:review?'回看':point?.source==='monitor'?'最近监测':'本轮',
+  context:props.detailed?(point?historyLabel(point,t.id):'本轮没有该站点的样本'):m.siteContext(props.node,t.id),
+  roundLabel:point?.source==='monitor'?'最近监测':'本轮',
   responses:samples.filter(s=>s.value!==null).length,
  }
 }))
-const peak=computed(()=>Math.max(1,...sites.value.flatMap(s=>s.samples.map(sample=>sample.value??0))))
-function sampleHeight(sample:SamplePoint){return sample.value===null?6:5+Math.round(15*sample.value/peak.value)}
 type SiteInfo=(typeof sites.value)[number]
 function showTip(e:MouseEvent|FocusEvent,site:SiteInfo){
  if(!site.samples.length)return
@@ -62,17 +63,17 @@ function showTip(e:MouseEvent|FocusEvent,site:SiteInfo){
 function onHistorySelect(point:TrendPoint,target:string){emit('history',props.node,point,target)}
 </script>
 <template>
-    <span v-for="s in sites" :key="s.id" role="cell" class="response-stop" :class="[s.point?.tone||'empty',{'response-detailed':detailed,'response-reviewing':s.review,'has-http-note':!!s.httpCode}]">
+    <span v-for="s in sites" :key="s.id" role="cell" class="response-stop" :class="[s.point?.tone||'empty',{'response-detailed':detailed,'has-http-note':!!s.httpCode}]">
       <span class="response-site">{{s.name}}</span>
-      <span class="response-head-line" :title="s.name+' · '+s.context"><strong>{{!s.point&&!s.review&&pendingLabel?pendingLabel:s.text}}</strong><b v-if="s.httpCode" class="response-http-tag" :title="`${s.name} ${s.httpCount}/${s.samples.length} 次返回 HTTP ${s.httpCode}（已连通，可能限流/风控）`">{{s.httpCode}}</b></span>
+      <span class="response-head-line" :title="s.name+' · '+s.context"><strong>{{!s.point&&pendingLabel?pendingLabel:s.text}}</strong><b v-if="s.httpCode" class="response-http-tag" :title="`${s.name} ${s.httpCount}/${s.samples.length} 次返回 HTTP ${s.httpCode}（已连通，可能限流/风控）`">{{s.httpCode}}</b></span>
       <template v-if="detailed">
         <button v-if="s.point&&s.samples.length" class="response-round" type="button" :aria-label="s.name+' '+s.roundLabel+'顺序 · '+s.samples.map(sampleLabel).join('；')" @mouseenter="showTip($event,s)" @mouseleave="hideChartTip" @focus="showTip($event,s)" @blur="hideChartTip" @click.stop="hideChartTip();emit('round',node,s.point,s.id)">
-          <span class="response-vertical" aria-hidden="true"><i v-for="(sample,index) in s.samples" :key="sample.id" :class="[sample.tone,{'http-note':!!sample.note}]" :style="{height:sampleHeight(sample)+'px'}" :title="sampleLabel(sample,index)"/></span>
           <small>{{s.roundLabel}} {{s.responses}}/{{s.samples.length}}</small>
         </button>
-        <small v-else-if="s.review" class="response-missing">该轮未测</small>
+
         <span v-else class="response-unrecorded" aria-hidden="true"/>
-        <LatencyHistoryMarks :points="s.history" :label="s.name+' 最近历史'" :target="s.id" :selected="s.review" @select="onHistorySelect"/>
+        <small v-if="s.difference&&s.difference!=='不可比'" class="response-difference">较前次 {{s.difference}}</small>
+        <LatencyHistoryMarks :points="s.history" :label="s.name+' 最近历史'" :target="s.id" @select="onHistorySelect"/>
       </template>
       <span v-else-if="s.samples.length" class="response-samples" :aria-label="s.name+' 本轮 '+s.samples.length+' 次实际采样'" @mouseenter="showTip($event,s)" @mouseleave="hideChartTip"><i v-for="(sample,index) in s.samples" :key="sample.id" :class="sample.tone" :title="sampleLabel(sample,index)"/></span>
       <span v-else class="response-unrecorded" aria-hidden="true"/>

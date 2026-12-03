@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {api,type ClashCompareResult,type ClashNodeStatus} from '../../api'
-import {manualLatencyPoint} from '../../presentation'
+import {manualLatencyPoint,type TrendPoint} from '../../presentation'
 import {date,key,type NodeOption,type LatencyTest} from '../../domain'
 import {inspectorMedian as median,inspectorSamples as samples,partialLatencyFailures} from '../../inspectorLatency'
 import {clashSampleVerdict} from '../../clashComparison'
@@ -11,7 +11,7 @@ import {hideHoverTip,shortReason,showHoverTip} from '../../hoverTip'
 import {latencyScale,latencyTick} from '../../latencyScale'
 import LatencyChart from './LatencyChart.vue'
 const props=defineProps<{series:LatencySeries[];node?:NodeOption;focus?:{id:string;test:LatencyTest};readOnly?:boolean;sharedClashStatus?:ClashNodeStatus|null;sharedClashLoading?:boolean;useSharedClash?:boolean}>()
-const emit=defineEmits<{(e:'round-change',series:LatencySeries[]):void;(e:'return-latest'):void}>()
+const emit=defineEmits<{(e:'round-change',series:LatencySeries[]):void;(e:'select-round',point:TrendPoint):void;(e:'return-latest'):void}>()
 const hours=ref(168),saved=ref<LatencySeries[]|null>(null),changes=ref<LatencyConfigChange[]>([]),loading=ref(false),error=ref(''),selectedId=ref(''),expandedId=ref(''),expanded=ref(false)
 const localClashStatus=ref<ClashNodeStatus|null>(null),localClashLoading=ref(false),clashStatusError=ref(''),clashComparison=ref<ClashCompareResult|null>(null),clashCompareLoading=ref(false),clashCompareError=ref('')
 const clashStatus=computed(()=>props.useSharedClash?(props.sharedClashStatus??null):localClashStatus.value)
@@ -63,7 +63,7 @@ const historySplit=computed(()=>latencyHistorySplit(historySeries.value)),stats=
 const siteDetails=computed(()=>new Map(stats.value.rounds.map(r=>[r.id,roundSiteDetails(r)])))
 const hourReady=computed(()=>stats.value.total>=20)
 function sitesFor(round:{id:string}){return siteDetails.value.get(round.id)||[]}
-function toggleRound(id:string){selectedId.value=id;expandedId.value=expandedId.value===id?'':id}
+function toggleRound(id:string){const point=rounds.value.find(r=>r.id===id)?.series.flatMap(s=>s.points)[0];if(point)emit('select-round',point);selectedId.value=id;expandedId.value=expandedId.value===id?'':id}
 function siteToneText(tone:RoundSiteDetail['tone']){return tone==='good'?'全部响应':tone==='warn'?'部分响应':tone==='bad'?'无响应':'未测'}
 function showSiteTip(event:MouseEvent,time:string,site:RoundSiteDetail){showHoverTip(event,`${date(time)} · ${site.name} ${siteToneText(site.tone)} · ${site.responses}/${site.total} 次成功${site.reason?' · '+shortReason(site.reason):''}`)}
 onBeforeUnmount(hideHoverTip)

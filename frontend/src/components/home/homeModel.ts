@@ -20,6 +20,10 @@ export function weeklyHistoryKey(node:NodeOption){return JSON.stringify([key(nod
 // HomeView keeps all state, loading and history logic; the redesigned layers
 // only read it through this model so behaviour stays identical across designs.
 export interface HomeModel {
+ pinnedNode:Ref<NodeOption|null>
+ scopeBusiness:Ref<import('./observationScope').Business>
+ scopeSegment:Ref<import('./observationScope').Segment|null>
+ scopeSummaries:ComputedRef<{counts:Record<import('./observationScope').Segment,number>;latest:string;total:number}>
  refreshWeekly:()=>void
  weeklyStats:Ref<Record<string,WeeklySummary>>
  weeklyErrors:Ref<Record<string,string>>
@@ -77,7 +81,7 @@ export interface HomeModel {
  siteReason:(n:NodeOption,target:string)=>string
  sitePoints:(n:NodeOption,target:string)=>TrendPoint[]
  rowPoints:(n:NodeOption,p:Project)=>TrendPoint[]
- downloadMetric:(n:NodeOption)=>string
+ downloadMetric:(n:NodeOption,saved?:Attempt|null)=>string
  downloadMetricTone:(n:NodeOption)=>string
  downloadMetricContext:(n:NodeOption)=>string
  serviceMetric:(n:NodeOption,id:string)=>string
