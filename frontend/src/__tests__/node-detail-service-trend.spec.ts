@@ -178,3 +178,20 @@ it('keeps a removed service label selectable and does not turn a history read fa
  expect(select.selectedOptions[0].textContent).toContain('Service A（历史项目）')
  expect(wrapper.findComponent(TrendChart).props('points')).toHaveLength(1)
 })
+
+it('pins a specific old service attempt even when its history page contains only another attempt',async()=>{
+ const old={...attempt('linked','region_blocked'),node_key:'old-key',config_revision_key:'old',round_id:'real-round'}
+ const {attemptEvidence}=await import('../readingEvidence')
+ w.nodes.value=[node];w.project.value='download';w.hours.value=6
+ w.openEvidence(attemptEvidence(node,'service',old))
+ const link=w.inspectNode.value!
+ vi.mocked(api.attemptHistory).mockResolvedValue({attempts:[{...old,attempt_id:'different'}],has_more:true,complete:true})
+ wrapper=mount(NodeDetailModal,{props:{node:link,evidence:link.historyEvidence,initialSource:link.historySource,initialProject:link.historyProject,initialServiceId:link.historyServiceId,initialUntil:link.historyUntil},attachTo:document.body,global:{provide:{[workspaceKey as symbol]:w}}})
+ await flushPromises()
+ const pinned=document.querySelector('[aria-label="所选原始记录"]')!
+ expect(pinned.textContent).toContain('linked');expect(pinned.textContent).toContain('real-round');expect(pinned.textContent).not.toContain('different')
+ expect(document.querySelector('.measurement-detail')?.textContent).toContain('real-round')
+ expect(document.querySelector('.node-history-context')?.textContent).toContain('历史配置')
+ expect(w.project.value).toBe('download');expect(w.hours.value).toBe(6)
+ expect(w.services.value).toEqual({})
+})
