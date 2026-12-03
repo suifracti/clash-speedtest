@@ -1,13 +1,10 @@
 import type {LatencyTest} from './domain'
 
-// Airport-level heartbeat and outages, rebuilt from saved latency tests. No
-// table and no synthetic round: a round is a cluster of node tests that were
-// saved within the same stretch of time. A round needs at least two nodes;
-// a single-node check is an inspection, not an airport round.
+// Cluster nearby saved tests across nodes while retaining their individual records.
 export interface AirportNodeTests {key: string; name: string; tests: LatencyTest[]}
-export interface AirportBeatNode {key: string; name: string; responded: boolean}
+export interface AirportBeatNode {key: string; name: string; responded: boolean; tests?:LatencyTest[]}
 export interface AirportBeat {id: string; start: string; end: string; nodes: AirportBeatNode[]; responded: number; total: number}
-export interface AirportFault {kind: 'round' | 'node'; start: string; end: string | null; nodes: number; names: string[]; detail: string}
+export interface AirportFault {kind: 'round' | 'node'; nodeKey?:string; start: string; end: string | null; nodes: number; names: string[]; detail: string}
 
 const roundGapMs = 10 * 60000
 function observedAt(test: LatencyTest) {
@@ -21,11 +18,11 @@ function probed(test: LatencyTest) {
 }
 
 export function airportBeats(nodes: AirportNodeTests[]): AirportBeat[] {
- const events: {key: string; name: string; at: number; responded: boolean}[] = []
+ const events: {key: string; name: string; at: number; responded: boolean; test:LatencyTest}[] = []
  for (const node of nodes) for (const test of node.tests) {
   const at = observedAt(test)
   if (at === null || !probed(test)) continue
-  events.push({key: node.key, name: node.name, at, responded: (test.success_samples || 0) > 0})
+  events.push({key: node.key, name: node.name, at, test, responded: (test.success_samples || 0) > 0})
  }
  events.sort((a, b) => a.at - b.at)
  const clusters: {start: number; end: number; nodes: Map<string, AirportBeatNode>}[] = []
@@ -37,7 +34,10 @@ export function airportBeats(nodes: AirportNodeTests[]): AirportBeat[] {
   }
   cluster.end = event.at
   const previous = cluster.nodes.get(event.key)
-  cluster.nodes.set(event.key, {key: event.key, name: event.name, responded: !!previous?.responded || event.responded})
+  const node=previous||{key:event.key,name:event.name,responded:false,tests:[]}
+  node.responded ||= event.responded
+  node.tests!.push(event.test)
+  cluster.nodes.set(event.key,node)
  }
  return clusters.filter(cluster => cluster.nodes.size >= 2).map(cluster => {
   const list = [...cluster.nodes.values()]
@@ -62,7 +62,7 @@ export function airportFaults(beats: AirportBeat[]): AirportFault[] {
  let span: {start: string; end: string; names: Set<string>; worst: number; worstTotal: number} | null = null
  const close = () => {
   if (!span) return
-  faults.push({kind: 'round', start: span.start, end: span.end, nodes: span.names.size, names: [...span.names], detail: `整轮 ${span.worst}/${span.worstTotal} 个节点无响应`})
+  faults.push({kind: 'round', start: span.start, end: span.end, nodes: span.names.size, names: [...span.names], detail: `时段内 ${span.worst}/${span.worstTotal} 个节点无响应`})
   span = null
  }
  for (const beat of beats) {
@@ -86,11 +86,11 @@ export function airportFaults(beats: AirportBeat[]): AirportFault[] {
   entry.states.push({at: beat.start, responded: node.responded})
   sequences.set(node.key, entry)
  }
- for (const {name, states} of sequences.values()) {
+ for (const [nodeKey,{name,states}] of sequences) {
   let start = '', streak = 0
   for (const state of states) {
    if (state.responded) {
-    if (streak >= 3) faults.push({kind: 'node', start, end: state.at, nodes: 1, names: [name], detail: `连续 ${streak} 轮无响应`})
+    if (streak >= 3) faults.push({kind: 'node', nodeKey, start, end: state.at, nodes: 1, names: [name], detail: `连续 ${streak} 个观察时段无响应`})
     start = ''
     streak = 0
    } else {
@@ -98,7 +98,7 @@ export function airportFaults(beats: AirportBeat[]): AirportFault[] {
     streak++
    }
   }
-  if (streak >= 3) faults.push({kind: 'node', start, end: null, nodes: 1, names: [name], detail: `连续 ${streak} 轮无响应，仍未恢复`})
+  if (streak >= 3) faults.push({kind: 'node', nodeKey, start, end: null, nodes: 1, names: [name], detail: `连续 ${streak} 个观察时段无响应，之后未读到恢复记录`})
  }
  return faults.sort((a, b) => Date.parse(b.start) - Date.parse(a.start))
 }

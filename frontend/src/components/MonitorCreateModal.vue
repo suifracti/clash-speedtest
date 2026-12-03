@@ -4,9 +4,9 @@ import UiSelect from './UiSelect.vue'
 import {computed,ref} from 'vue'
 import {api} from '../api'
 import {useWorkspace} from '../workspace'
-import {key,monitorGroups,type MonitorJob} from '../domain'
+import {bytes,key,monitorGroups,type MonitorJob} from '../domain'
 import Modal from './Modal.vue'
-const w=useWorkspace(),name=ref('常用节点监测'),interval=ref(300),timeout=ref(5),probe=ref('latency_four_v1'),tier=ref('regular'),startNow=ref(true),resume=ref(false),working=ref(false),error=ref(''),selectionChanged=ref(false),created=ref<Record<string,MonitorJob>>({}),started=ref<string[]>([]),configured=ref<string[]>([])
+const w=useWorkspace(),name=ref('常用节点监测'),interval=ref(300),timeout=ref(5),probe=ref('latency_four_v1'),tier=ref('regular'),startNow=ref(false),resume=ref(false),working=ref(false),error=ref(''),selectionChanged=ref(false),created=ref<Record<string,MonitorJob>>({}),started=ref<string[]>([]),configured=ref<string[]>([])
 const groups=computed(()=>monitorGroups(w.monitorNodes.value||[],name.value,interval.value,timeout.value,probe.value,tier.value))
 function requireCurrentSelection(){const available=new Map(w.proxyNodes.value.map(n=>[key(n),n.node_key])),selected=w.monitorNodes.value||[];if(!selected.length||selected.some(n=>available.get(key(n))!==n.node_key)){selectionChanged.value=true;throw new Error('所选节点范围或配置已变化，请返回重新选择。')}}
 async function create(){error.value='';selectionChanged.value=false;if(!name.value.trim()){error.value='请填写任务名称';return}working.value=true;try{requireCurrentSelection();for(const g of groups.value){requireCurrentSelection();let job=created.value[g.profile_id];if(!job){job=await api.createJob(g);created.value[g.profile_id]=job}requireCurrentSelection();if(!configured.value.includes(job.id)){await api.jobAction(job.id,'resume-on-launch',{enabled:resume.value});configured.value.push(job.id)}requireCurrentSelection();if(startNow.value&&!started.value.includes(job.id)){await api.jobAction(job.id,'start');started.value.push(job.id)}}await w.refreshJobs();w.notify(`已创建 ${Object.keys(created.value).length} 个监测任务`);w.monitorNodes.value=null;w.page.value='monitor'}catch(e){error.value=e instanceof Error?e.message:String(e);await w.refreshJobs().catch(()=>{})}finally{working.value=false}}
@@ -25,6 +25,7 @@ async function create(){error.value='';selectionChanged.value=false;if(!name.val
      <label class="monitor-create-name">采样类型<UiSelect v-model="tier"><option value="regular">常规监测</option><option value="focus">重点监测</option><option value="sparse">稀疏监测</option></UiSelect></label>
     </div>
     <div class="monitor-create-switches"><label class="check-field"><input v-model="startNow" type="checkbox">创建后立即启动</label><label class="check-field"><input v-model="resume" type="checkbox">应用下次启动时继续运行</label></div>
+    <p class="muted small">当前共享预算 · 最大并发 {{w.settings.value?.monitor_budget_max_concurrent??'未知'}} · 每次响应读取上限 {{w.settings.value?.monitor_budget_response_bytes!=null?bytes(w.settings.value.monitor_budget_response_bytes):'未知'}}。</p>
     <p class="muted small">启动与恢复仍受共享请求预算和历史容量保护限制，任务页会显示未启动的原因。</p>
    </fieldset>
    <aside class="monitor-create-scope" aria-label="本次监测范围">

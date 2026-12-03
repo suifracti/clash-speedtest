@@ -104,3 +104,13 @@ it('persists the local credential auto-discovery switch in settings',async()=>{
  await click('保存设置')
  expect(api.saveSettings).toHaveBeenLastCalledWith(expect.objectContaining({auto_discover_credentials:false}))
 })
+
+it('changes reading density and visible sites locally without saving detection settings',async()=>{
+ const view=attach(SettingsView);await flushPromises()
+ await view.get('nav[aria-label="列表密度"] button:last-child').trigger('click')
+ expect(w.detailedReading.value).toBe(true);expect(localStorage.getItem('speedtest.reading-density')).toBe('detailed')
+ const picker=view.getComponent({name:'SiteDisplayPicker'})
+ picker.vm.$emit('update:modelValue',['google']);await flushPromises()
+ expect(w.displayTargets.value).toEqual(['google']);expect(w.displayTarget.value).toBe('cloudflare')
+ expect(api.saveSettings).not.toHaveBeenCalled()
+})

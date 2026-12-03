@@ -38,21 +38,35 @@ function monitorCurrent(){if(liveNode.value){w.monitorNodes.value=[{...liveNode.
 const exactMonitorProbe=computed(()=>{
  const s=props.evidence?.sample
  return s&&source.value==='monitor'&&project.value===props.evidence?.project&&revision.value===s.config_revision_key&&
-  (project.value!=='service'||monitorProbe.value===(props.evidence?.serviceId||'monitor_google_http'))?s:undefined
+  (project.value==='service'?monitorProbe.value===(props.evidence?.serviceId||'monitor_google_http'):target.value===props.evidence?.targetId)?s:undefined
 })
 async function load(append=false){const token=++version;loading.value=true;error.value='';if(!append){tests.value=[];attempts.value=[];monitorSamples.value=[];monitorCursor.value='';more.value=false}try{
 if(props.evidence&&!Object.values(scope(nodeScope.value)).every(Boolean)){more.value=false;return}
-if(source.value==='monitor'){const probe=exactMonitorProbe.value?{probeType:exactMonitorProbe.value.probe_type,target:exactMonitorProbe.value.target}:project.value==='service'?monitorHTTPServices.find(p=>p.id===monitorProbe.value):{probeType:'rtt',target:undefined};if(!probe)return;const n={...nodeScope.value};const result=await api.monitorSamples({profile_id:n.profile_id,node_identity_key:n.node_identity_key,config_revision_key:n.config_revision_key,node_key:n.node_key,probe_type:probe.probeType,target:probe.target,since:since.value,until:until.value,cursor:append?monitorCursor.value:undefined,limit:project.value==='latency'?300:50,order_desc:true});if(token!==version)return;const items=(result.items||[]).filter(s=>s.node_key===n.node_key);monitorSamples.value=append?[...monitorSamples.value,...items]:items;monitorCursor.value=result.next_cursor;more.value=result.has_more;return}
+if(source.value==='monitor'){const probe=exactMonitorProbe.value?{probeType:exactMonitorProbe.value.probe_type,target:exactMonitorProbe.value.target}:project.value==='service'?monitorHTTPServices.find(p=>p.id===monitorProbe.value):{probeType:'rtt',target:undefined};if(!probe)return;const n={...nodeScope.value};const result=await api.monitorSamples({profile_id:n.profile_id,node_identity_key:n.node_identity_key,config_revision_key:n.config_revision_key,node_key:props.evidence?n.node_key:undefined,probe_type:probe.probeType,target:probe.target,since:since.value,until:until.value,cursor:append?monitorCursor.value:undefined,limit:project.value==='latency'?300:50,order_desc:true});if(token!==version)return;const items=(result.items||[]).filter(s=>!props.evidence||s.node_key===n.node_key&&key(s)===key(n));monitorSamples.value=append?[...monitorSamples.value,...items]:items;monitorCursor.value=result.next_cursor;more.value=result.has_more;return}
 const last=project.value==='latency'?tests.value[tests.value.length-1]:attempts.value[attempts.value.length-1];const extra:Record<string,unknown>={since:since.value,until:until.value,limit:50};if(append&&last){extra.before_attempt_id=last.attempt_id;extra[project.value==='latency'?'before_finished_at':'before_at']=project.value==='latency'?(last as LatencyTest).finished_at:last.finished_at||last.requested_at}if(project.value==='service'&&serviceId.value)extra.service_id=serviceId.value;const result=project.value==='latency'?await api.latencyHistory(nodeScope.value,extra):await api.attemptHistory(project.value,nodeScope.value,extra);if(token!==version)return;more.value=result.has_more;if(project.value==='latency'){const items=(result as HistoryPage<LatencyTest>).tests||[];tests.value=append?[...tests.value,...items]:items;if(!props.evidence&&revision.value===props.node.config_revision_key)items.forEach(t=>w.mergeLatency(t,true))}else{const items=(result as HistoryPage<Attempt>).attempts||[];attempts.value=append?[...attempts.value,...items]:items;if(!props.evidence&&revision.value===props.node.config_revision_key)items.forEach(a=>w.mergeAttempt(project.value as 'download'|'service',a,true))}}catch(e){if(token===version)error.value=e instanceof Error?e.message:String(e)}finally{if(token===version)loading.value=false}}
 watch(source,()=>{if(source.value==='monitor'&&project.value==='download')project.value='latency'})
-watch([source,monitorProbe,project,serviceId,revision,()=>props.node,hours],()=>{tests.value=[];attempts.value=[];samplePage.value=1;record.value=null;until.value=props.initialUntil||new Date().toISOString();void load()},{immediate:true})
+watch([source,monitorProbe,project,serviceId,revision,exactMonitorProbe,()=>props.node,hours],()=>{tests.value=[];attempts.value=[];samplePage.value=1;record.value=null;until.value=props.initialUntil||new Date().toISOString();void load()},{immediate:true})
 const pinned=computed(()=>{
  const e=props.evidence
  if(!e||revision.value!==e.node.config_revision_key||project.value!==e.project||source.value!==e.source)return
- if(e.source==='manual'&&e.project==='service'&&serviceId.value!==e.serviceId)return
+ if(e.sample&&e.project==='latency'&&e.targetId&&target.value!==e.targetId)return
+ if(e.source==='manual'&&e.project==='service'&&e.serviceId&&serviceId.value!==e.serviceId)return
  if(e.source==='monitor'&&e.project==='service'&&e.serviceId&&monitorProbe.value!==e.serviceId)return
  return e
 })
+const comparisonEvidence=computed(()=>{
+ const e=pinned.value
+ if(!e||e.source!=='manual'||!Object.values(scope(e.node)).every(Boolean)||!e.attemptId)return
+ const raw=e.project==='latency'?e.latency:e.attempt
+ if(raw?.attempt_id===e.attemptId&&key(raw)===key(e.node)&&raw.node_key===e.node.node_key)return e
+})
+function compareInWorkbench(){
+ const e=comparisonEvidence.value
+ if(!e)return
+ w.page.value='home'
+ w.viewRequest.value={...e.node,evidence:e}
+ emit('close')
+}
 watch(pinned,e=>{record.value=e?.attempt||null},{immediate:true})
 async function loadRevisions(){
  const token=++revisionVersion,n=props.node;revisionLoading.value=true;revisionError.value=''
@@ -126,7 +140,7 @@ const comparison=computed(()=>{
       <div class="detail-filters">
         <label>范围<UiSelect v-model.number="hours" aria-label="节点历史时间范围"><option :value="6">最近 6 小时</option><option :value="24">最近 24 小时</option><option :value="168">最近 7 天</option><option :value="720">最近 30 天</option></UiSelect></label>
         <label v-if="revisionOptions.length>1">配置版本<UiSelect v-model="revision" aria-label="节点配置版本"><option v-for="r in revisionOptions" :key="r.config_revision_key" :value="r.config_revision_key">{{revisionLabel(r)}}</option></UiSelect></label>
-        <label v-if="project==='latency'">站点<UiSelect v-model="target" aria-label="历史延迟站点"><option value="all">所有已测站点</option><option v-for="t in targets" :key="t.id" :value="t.id">{{t.name}}</option></UiSelect></label>
+        <label v-if="project==='latency'">站点<UiSelect v-model="target" aria-label="历史延迟站点"><option value="all">所有已测站点</option><option v-if="target!=='all'&&!targets.some(t=>t.id===target)" :value="target">{{target}}（历史目标）</option><option v-for="t in targets" :key="t.id" :value="t.id">{{t.name}}</option></UiSelect></label>
         <label v-if="source==='manual'&&project==='service'">服务<UiSelect v-model="serviceId" aria-label="历史服务项目"><option value="">全部服务</option><option v-if="serviceId&&!w.catalog.value.some(s=>s.service_id===serviceId)" :value="serviceId">{{attempts.find(a=>a.service_id===serviceId)?.rule.name||serviceId}}（历史项目）</option><option v-for="s in w.catalog.value" :key="s.service_id" :value="s.service_id">{{s.name}}</option></UiSelect></label>
         <label v-if="source==='monitor'&&project==='service'">监测服务<UiSelect v-model="monitorProbe" aria-label="节点监测服务"><option v-for="p in monitorHTTPServices" :key="p.id" :value="p.id">{{p.name}}</option></UiSelect></label>
       </div>
@@ -138,9 +152,10 @@ const comparison=computed(()=>{
     <section class="node-history-content" aria-label="节点历史记录">
       <header class="node-history-heading"><h3>{{source==='monitor'?'持续监测': '工作台'}} · {{project==='latency'?'延迟记录':project==='download'?'下载记录':'服务记录'}}</h3><span>{{loading?'读取中…':error?'读取未完成':`已读 ${recordCount} ${source==='monitor'?'条样本':'条记录'}`}}</span></header>
       <section v-if="pinned" class="linked-record" aria-label="所选原始记录">
-        <header><strong>所选原始记录</strong><time>{{date(pinned.observedAt)}}</time></header>
+        <header><strong>所选原始记录</strong><time>{{date(pinned.observedAt)}}</time><button v-if="comparisonEvidence" class="text-button" @click="compareInWorkbench">在线路中对照</button></header>
         <p>{{pinned.source==='monitor'?'监测采样':'工作台记录'}} · {{triggerText(pinned)}} · {{pinned.roundId?'轮次 '+pinned.roundId:pinned.runId?'运行 '+pinned.runId:pinned.batchId?'批次 '+pinned.batchId:'轮次关联未知'}}</p>
         <p v-if="pinned.sampleId||pinned.attemptId">{{pinned.sampleId?'样本 '+pinned.sampleId:'记录 '+pinned.attemptId}}</p>
+        <p v-if="pinned.sample" class="muted">样本未记录任务归属。</p>
         <template v-if="pinned.sample"><p>{{pinned.sample.probe_type}} · {{pinned.sample.target}} · {{pinned.sample.error_class==='not_executed'?'未执行':pinned.sample.success?'有响应':'失败'}} {{pinned.sample.error_detail||(pinned.sample.success?'':pinned.sample.error_class)}}</p><p v-if="pinned.sample.probe_type==='rtt'&&pinned.sample.success">{{(pinned.sample.latency/1e6).toFixed(0)}} ms</p></template>
         <template v-if="pinned.latency"><p>{{stateLabel(pinned.latency.status)}} · {{pinned.latency.success_samples}} / {{pinned.latency.total_samples}} 次响应 · {{stateLabel(pinned.latency.persistence_state)}}</p>
          <details open><summary>逐次样本 · {{sampleFor(pinned.latency,target).length}}</summary><div class="linked-samples"><div v-for="(s,index) in sampleFor(pinned.latency,target)" :key="index"><b>#{{s.seq}}</b><span>{{s.target||'旧版 Cloudflare'}}</span><strong>{{s.success?s.latency_ms+' ms':s.error||'失败'}}</strong></div></div></details>

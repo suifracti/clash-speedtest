@@ -15,6 +15,7 @@ import {
 } from '../manualRoundReport'
 import {nodeSourceIndex} from '../nodePresentation'
 import {useWorkspace} from '../workspace'
+import {attemptEvidence,latencyEvidence} from '../readingEvidence'
 import Modal from './Modal.vue'
 
 const props=defineProps<{summary:ManualRoundSummary}>()
@@ -153,12 +154,11 @@ function inspectRow(row:ManualRoundRowAnalysis){
   country_code:'',
   country_flag:'',
  }
- w.project.value=row.item.project
- w.inspectNode.value={
-  ...(current||fallback),
-  historyServiceId:row.item.project==='service'?(row.item.service_id||row.item.service?.service_id):undefined,
- }
- emit('close')
+ const {item}=row,node=current||fallback
+ if(item.latency)w.openEvidence(latencyEvidence(node,item.latency,'all',props.summary.round_id))
+ else if(item.download)w.openEvidence(attemptEvidence(node,'download',item.download,props.summary.round_id))
+ else if(item.service)w.openEvidence(attemptEvidence(node,'service',item.service,props.summary.round_id))
+ else actionNotice.value='此计划项没有已保存的观测记录'
 }
 
 async function exportCSV(){

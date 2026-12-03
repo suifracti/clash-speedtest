@@ -193,5 +193,25 @@ it('pins a specific old service attempt even when its history page contains only
  expect(document.querySelector('.measurement-detail')?.textContent).toContain('real-round')
  expect(document.querySelector('.node-history-context')?.textContent).toContain('历史配置')
  expect(w.project.value).toBe('download');expect(w.hours.value).toBe(6)
+ w.page.value='recommend';w.region.value='JP';w.selectedKeys.value=['keep']
+ const compare=[...pinned.querySelectorAll('button')].find(b=>b.textContent==='在线路中对照')!
+ compare.click();await flushPromises()
+ expect(w.page.value).toBe('home');expect(wrapper.emitted('close')).toHaveLength(1)
+ expect(w.viewRequest.value).toMatchObject({node_key:'old-key',config_revision_key:'old',evidence:{attemptId:'linked',roundId:'real-round',attempt:{attempt_id:'linked'}}})
+ expect(w.project.value).toBe('download');expect(w.hours.value).toBe(6);expect(w.region.value).toBe('JP');expect(w.selectedKeys.value).toEqual(['keep'])
  expect(w.services.value).toEqual({})
+})
+
+it('keeps a monitor anomaly as the specific sample without offering round comparison or guessing a job',async()=>{
+ const {monitorEvidence}=await import('../readingEvidence')
+ const sample={...node,sample_id:'sample-2',display_name_snapshot:'Node',timestamp:time,target:'https://www.gstatic.com/generate_204',probe_type:'rtt',success:false,latency:0,ttfb:0,error_detail:'fixture timeout',sampling_tier:'regular'}
+ vi.mocked(api.monitorSamples).mockResolvedValue({items:[],has_more:false,next_cursor:''})
+ w.openEvidence(monitorEvidence(node,sample))
+ const link=w.inspectNode.value!
+ wrapper=mount(NodeDetailModal,{props:{node:link,evidence:link.historyEvidence,initialSource:link.historySource,initialProject:link.historyProject,initialTargetId:link.historyTargetId,initialUntil:link.historyUntil},attachTo:document.body,global:{provide:{[workspaceKey as symbol]:w}}})
+ await flushPromises()
+ const panel=document.querySelector('[aria-label="所选原始记录"]')!
+ expect(panel.textContent).toContain('sample-2');expect(panel.textContent).toContain('fixture timeout');expect(panel.textContent).toContain('轮次关联未知')
+ expect(panel.textContent).not.toContain('在线路中对照')
+ expect(api.monitorSamples).toHaveBeenCalledWith(expect.objectContaining({profile_id:node.profile_id,node_key:node.node_key,node_identity_key:node.node_identity_key,config_revision_key:node.config_revision_key,probe_type:'rtt',target:sample.target}))
 })

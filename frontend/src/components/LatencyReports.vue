@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import {computed,onBeforeUnmount,onMounted,ref} from 'vue'
 import {useWorkspace} from '../workspace'
+import {shanghaiDay} from '../usageDaily'
 import {date,type ManualRoundSummary} from '../domain'
 import {manualRoundCount,manualRoundLabel,manualRoundState} from '../measurementRounds'
 import {api} from '../api'
 import {readLatencyReports,type SavedLatencyReport} from '../latencyReportData'
 import {buildLatencyReport,latencyHttpNoticeDetails,latencyReportText} from '../latencyReport'
 import type {AutoPickReportMeta} from '../autoPick'
-const props=withDefaults(defineProps<{manualRounds?:ManualRoundSummary[];manualLoading?:boolean;manualError?:boolean}>(),{manualRounds:()=>[]})
+const props=withDefaults(defineProps<{source?:string;day?:string;issuesOnly?:boolean;manualRounds?:ManualRoundSummary[];manualLoading?:boolean;manualError?:boolean}>(),{manualRounds:()=>[]})
 const emit=defineEmits<{'open-round':[round:ManualRoundSummary]}>()
 const w=useWorkspace(),rows=ref<SavedLatencyReport[]>([]),autoPickRows=ref<AutoPickReportMeta[]>([])
 type Source='latency'|'auto'
@@ -39,7 +40,11 @@ const reports=computed(()=>[
 ].sort((a,b)=>(Date.parse(b.at)||0)-(Date.parse(a.at)||0)))
 const days=computed(()=>{
  const groups:{day:string;rows:typeof reports.value}[]=[]
- for(const report of reports.value){const at=new Date(report.at),day=Number.isFinite(at.getTime())?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(at):'日期未知';let group=groups.find(g=>g.day===day);if(!group)groups.push(group={day,rows:[]});group.rows.push(report)}
+ for(const report of reports.value){
+  const source=report.row?(report.row.monitor?'monitor':'batch'):report.auto?'auto':'round'
+  const at=new Date(report.at)
+  if(props.source&&props.source!==source||props.issuesOnly&&!report.issue&&!report.httpTag||props.day&&(!Number.isFinite(at.getTime())||shanghaiDay(at)!==props.day))continue
+  const day=Number.isFinite(at.getTime())?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(at):'日期未知';let group=groups.find(g=>g.day===day);if(!group)groups.push(group={day,rows:[]});group.rows.push(report)}
  return groups
 })
 function open(r:SavedLatencyReport){w.openLatencyReport(r.batch,r.monitor,rows.value.filter(v=>v.monitor===r.monitor).map(v=>v.batch))}
@@ -65,6 +70,7 @@ function time(at:string){const d=new Date(at);return Number.isFinite(d.getTime()
     </button>
    </div>
   </section>
+  <p v-if="reports.length&&!days.length" class="empty-state">已读目录中没有符合筛选的报告。</p>
   <p v-if="loading&&!reports.length" class="muted" role="status">读取报告中…</p>
   <p v-if="!loading&&!hasError&&!reports.length" class="empty-state">还没有已保存的检测或精选报告。</p>
  </div>

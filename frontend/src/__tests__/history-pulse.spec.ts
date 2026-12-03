@@ -45,7 +45,7 @@ describe('故障事件',()=>{
   ])
   expect(faults).toHaveLength(1)
   expect(faults[0]).toMatchObject({kind:'node',start:'2026-10-21T12:00:00.000Z',end:'2026-10-21T15:00:00.000Z',nodes:1,names:['a']})
-  expect(faults[0].detail).toBe('连续 3 轮无响应')
+  expect(faults[0].detail).toBe('连续 3 个观察时段无响应')
  })
 
  it('只断 2 轮不算故障',()=>{
