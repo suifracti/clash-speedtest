@@ -33,7 +33,7 @@ function select(id:Segment){m.scopeSegment.value=m.scopeSegment.value===id?null:
    </div>
    <button v-if="m.scopeSegment.value" type="button" class="hd-link" @click="m.scopeSegment.value=null">清除状态筛选</button>
   </div>
-  <footer><span>{{since}} 至 {{date(m.qualityCutoff.value)}}</span><span v-if="summary.anomaly" class="scope-anomaly">异常节点最近观测 · {{summary.anomaly.name}} · {{segmentLabels[summary.anomaly.segment]}} · {{date(summary.anomaly.at)}}</span><span v-else>{{summary.counts.unread?'已读部分暂无异常':'窗口内暂无异常'}}</span><button v-if="summary.errors" class="hd-link" @click="m.retryScope()">重读 {{summary.errors}} 个读取失败节点</button><span>{{summary.latest?'最近观测 '+date(summary.latest):'已读范围暂无观测时间'}}</span><span>{{w.busy.value?'检测任务进行中':'当前无检测任务'}}</span><button class="hd-link" @click="w.page.value='monitor'">{{monitorLabel}}</button></footer>
+  <footer><span>{{since}} 至 {{date(m.qualityCutoff.value)}}</span><span v-if="summary.anomaly" class="scope-anomaly">异常节点最近观测 · {{summary.anomaly.name}} · {{segmentLabels[summary.anomaly.segment]}} · {{date(summary.anomaly.at)}}</span><span v-else>{{summary.counts.unread?'已读部分暂无异常':'窗口内暂无异常'}}</span><button v-if="summary.errors" class="hd-link" @click="m.retryScope()">重读 {{summary.errors}} 个读取失败节点</button><span>{{summary.latest?'最近观测 '+date(summary.latest):'已读范围暂无观测时间'}}</span><span>{{w.busy.value?'检测任务进行中':'当前无检测任务'}}</span><button class="hd-link" @click="w.page.value='monitor'">{{monitorLabel}}</button><button class="hd-link" :disabled="m.qualityFiltersPending.value||!m.visibleNodes.value.length" @click="w.monitorNodes.value=m.visibleNodes.value.map(n=>({...n}))">按筛选范围预填监测（{{m.visibleNodes.value.length}}）</button></footer>
  </section>
 </template>
 <style scoped>

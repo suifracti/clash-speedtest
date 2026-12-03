@@ -5,6 +5,8 @@ import HomeView from '../components/HomeView.vue'
 import {createWorkspace,workspaceKey} from '../workspace'
 import {api} from '../api'
 import {key,type Attempt,type LatencyTest,type MonitorSample,type NodeOption,type Plan} from '../domain'
+import {attemptEvidence} from '../readingEvidence'
+import {oldService} from './fixtures/quality-evidence'
 import {nodeDisplayName} from '../nodePresentation'
 import {activeChartTip,hideChartTip} from '../chartTip'
 import GlobalChartTip from '../components/GlobalChartTip.vue'
@@ -109,6 +111,31 @@ describe('node selection through DOM controls',()=>{
     expect(wrapper.get('.hd-tr.focus').attributes('data-node-key')).toBe(key(b))
     expect(w.inspectNode.value).toBeNull()
     expect(w.selectedKeys.value).toEqual([key(a)])
+  })
+
+  it('opens the exact archived service in B while preserving the working scope and sharing the display density',async()=>{
+    const {w,wrapper}=attach([a,b],['airport-a'])
+    w.search.value='Node A';w.selectedKeys.value=[key(a)]
+    const old={...b,config_revision_key:'archived'}
+    const attempt={...oldService,...old,service_id:'gemini',attempt_id:'original',round_id:undefined}
+    const evidence=attemptEvidence(old,'service',attempt)
+    const hours=w.hours.value
+    await flushPromises()
+    w.detailedReading.value=true
+    w.viewRequest.value={...old,evidence}
+    await flushPromises()
+    expect(wrapper.get('.hd-inspector').attributes('data-project')).toBe('service')
+    expect(wrapper.get('[aria-label="选择业务整轮 B"]').element).toHaveProperty('value','attempt:original')
+    expect(wrapper.get('[aria-label="单项历史记录"]').element).toHaveProperty('value','original')
+    expect(wrapper.get('.hd-ins-actions .primary').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('.density-switch button[aria-pressed=true]').text()).toBe('详细')
+    await button(wrapper,'.density-switch button','紧凑')
+    expect(w.detailedReading.value).toBe(false)
+    await button(wrapper,'.attempt-evidence button','查看原始记录')
+    expect(w.inspectNode.value?.historyEvidence).toMatchObject({attemptId:'original',node:{config_revision_key:'archived'}})
+    expect([w.project.value,w.hours.value,w.search.value]).toEqual(['latency',hours,'Node A'])
+    expect(w.selectedAirportIds.value).toEqual(['airport-a']);expect(w.selectedKeys.value).toEqual([key(a)])
+    expect(api.startAttempt).not.toHaveBeenCalled()
   })
 
   it('keeps reading outside the airport scope without adding an invisible selection or expanding that scope',async()=>{

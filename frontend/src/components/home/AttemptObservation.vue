@@ -4,6 +4,7 @@ import {api} from '../../api'
 import {bytes,date,downloadAverageSpeed,downloadPeakSpeed,downloadReading,downloadSourceName,type Attempt,type MeasurementRound,type NodeOption} from '../../domain'
 import {attemptObservedAt} from '../../nodeQuality'
 import {attemptStatus,triggerLabel} from '../../measurementRounds'
+import {attemptEvidence,type ReadingEvidence} from '../../readingEvidence'
 import {downloadGroup} from '../../sharedResults'
 import {toExitRecord,formattedRisk} from '../../exitSummaryPresentation'
 import {unlockResult} from '../../unlock'
@@ -13,7 +14,7 @@ import MeasurementResults from '../MeasurementResults.vue'
 import NodeExitSummary from '../NodeExitSummary.vue'
 
 const props=defineProps<{kind:AttemptBusiness;node:NodeOption;records:Attempt[];rounds:MeasurementRound[];reading:AttemptReading;since?:number;until?:number;contextTarget?:HTMLElement}>()
-const emit=defineEmits<{change:[patch:Partial<AttemptReading>]}>()
+const emit=defineEmits<{change:[patch:Partial<AttemptReading>];openEvidence:[evidence:ReadingEvidence]}>()
 const allRounds=computed(()=>attemptRounds(props.node,props.kind,props.records,props.rounds))
 function inWindow(r:AttemptRound){const t=Date.parse(r.time);return (props.since===undefined||t>=props.since)&&(props.until===undefined||t<=props.until)}
 const catalog=computed(()=>allRounds.value.filter(inWindow))
@@ -118,6 +119,7 @@ const speed=(v:number|null)=>v===null?'—':v.toFixed(2)+' MiB/s'
   </tbody></table>
   <section v-if="focus" class="attempt-evidence" aria-label="单项原始证据">
    <header><strong>{{kind==='download'?'下载尝试':focus.attempt.rule.name||serviceID(focus.attempt)}} · 单项记录</strong><button class="hd-link" @click="emit('change',{focus:undefined})">清除单项观察</button></header>
+   <button v-if="focus.attempt.attempt_id&&!focus.attempt.attempt_id.startsWith('planned:')" class="hd-link" @click="emit('openEvidence',attemptEvidence(node,kind==='download'?'download':'service',focus.attempt,focus.round.linked?focus.round.id.slice(6):undefined))">查看原始记录</button>
    <select aria-label="单项历史记录" :value="focus.attempt.attempt_id" @change="chooseFocus(($event.target as HTMLSelectElement).value)"><option v-for="entry in focusHistory" :value="entry.attempt.attempt_id" :key="entry.attempt.attempt_id">{{date(attemptObservedAt(entry.attempt))}} · {{status(entry.attempt)}} · {{entry.attempt.attempt_id.slice(-8)}}</option></select>
    <NodeExitSummary v-if="kind==='exit'" compact :attempts="[focus.attempt]" :node-scope="readerIdentity(node)"/>
    <details v-if="kind==='exit'"><summary>原始来源记录</summary><pre>{{JSON.stringify(focus.attempt,null,2)}}</pre></details>

@@ -234,6 +234,7 @@ it('loads and sorts the full new node scope, then ignores a late result from the
  expect(api.startLatency).not.toHaveBeenCalled();expect(api.startAttempt).not.toHaveBeenCalled()
 })
 it('reads all 500 scope identities by bounded batch without scrolling and reuses a narrowed range',async()=>{
+ localStorageItems.set('speedtest-page-size','0')
  vi.mocked(api.observationScope).mockImplementation(async nodes=>nodes.map(n=>({...n,latency:{finished_at:at,median_ms:n.node_key==='b-499'?1500:55}})))
  readQualityMock.mockImplementation(async(n:NodeOption)=>emptyEvidence(n))
  await attachSavedSnapshot()
@@ -251,6 +252,11 @@ it('reads all 500 scope identities by bounded batch without scrolling and reuses
  await segment.trigger('click')
  expect(wrapper!.findAll('[data-node-key]')).toHaveLength(1)
  await wrapper!.get('.scope-states button.warn').trigger('click')
+ readQualityMock.mockClear()
+ w!.hours.value=720
+ await vi.waitFor(()=>expect(calls.length).toBe(16))
+ await vi.waitFor(()=>expect(wrapper!.get('.observation-scope header').text()).toContain('已读 500 / 500'))
+ expect(readQualityMock.mock.calls.length).toBeLessThan(64)
  const reads=calls.length
  w!.search.value='线路 49';await flushPromises()
  expect(wrapper!.get('.observation-scope header').text()).toContain('已读 10 / 10')

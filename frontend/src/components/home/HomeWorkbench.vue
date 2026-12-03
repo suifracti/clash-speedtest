@@ -16,6 +16,7 @@ import SiteDisplayPicker from '../SiteDisplayPicker.vue'
 import UnlockServiceMatrix from './UnlockServiceMatrix.vue'
 import ObservationScope from './ObservationScope.vue'
 import {canonicalRound,previousRound,readerIdentity,siteDifference,siteObservation,type ObservationReading} from './observationReading'
+import {openWorkbenchEvidence} from './openWorkbenchEvidence'
 import NodeInspector from './NodeInspector.vue'
 import NodeResponseStrip from './NodeResponseStrip.vue'
 import LatencyHistoryMarks from './LatencyHistoryMarks.vue'
@@ -46,7 +47,7 @@ onBeforeUnmount(hideChartTip)
 watch(exitMode,()=>{m.headerSort.value=''})
 const reading=shallowRef<ObservationReading>({section:'combined',time:'latest'})
 function changeReading(patch:Partial<ObservationReading>){reading.value={...reading.value,...patch}}
-const detailed=ref(false)
+const detailed=w.detailedReading
 const clashUsage=ref<ClashUsage[]>([])
 const dominantClashUsage=computed(()=>clashUsage.value[0])
 const dominantClashNode=computed(()=>w.nodes.value.find(n=>n.display_name===dominantClashUsage.value?.name))
@@ -257,6 +258,27 @@ onBeforeUnmount(()=>toolbarObserver?.disconnect())
 watch(()=>w.viewRequest.value,async n=>{
  if(!n)return
  w.viewRequest.value=null
+ if(n.evidence){
+  const evidence=n.evidence
+  if(matrixMode.value)serviceView.value='nodes'
+  if(m.compareOpen.value)m.closeComparison()
+  startReading(evidence.node)
+  const node=readingNode.value,initial=reading.value
+  const current=()=>w.page.value==='home'&&inspectorOpen.value&&readingNode.value===node&&reading.value===initial
+  try{
+   const patch=await openWorkbenchEvidence(evidence,w.measurementRounds.value[key(evidence.node)]||[],m.sitePoints(evidence.node,'all'),current)
+   if(!current()||!patch)return
+   if(patch.attempts){
+    const section=patch.section as keyof NonNullable<ObservationReading['attempts']>
+    patch.attempts={...initial.attempts,[section]:{...initial.attempts?.[section],...patch.attempts[section]}}
+   }
+   changeReading(patch)
+   if(m.visibleNodes.value.some(v=>sameReadingNode(v,evidence.node)))void m.rowWindow.reveal(evidence.node)
+  }catch(err){
+   if(current()){w.openEvidence(evidence);w.fail(err)}
+  }
+  return
+ }
  if(n.revealRegion){
   exitMode.value=false
   if(!m.visibleNodes.value.some(v=>sameReadingNode(v,n))){
