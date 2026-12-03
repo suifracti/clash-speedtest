@@ -98,7 +98,8 @@ it('keeps aggregate-only passes, rejects contradictory sample details, and prefe
  contradictory.result!.details!.sample_success='2'
  const conflict=run([[a,[contradictory]]])
  expect(conflict.ai).toEqual([])
- expect(conflict.aiObservations[0].basis).toContain('1/2 次通过 · 逐次记录与汇总计数不一致')
+ expect(conflict.aiObservations[0].basis).toContain('逐次记录与汇总计数不一致')
+ expect(conflict.aiObservations[0].basis).not.toMatch(/\d+\/\d+ 次通过/)
  const picks=run([[a,[pass(a,5,4)]],[b,[pass(b,4,4)]],[c,[pass(c,3,4)]]]).ai
  expect(picks.map(p=>p.node.node_key)).toEqual(['A','C'])
  expect(candidateDiff(picks[0],picks[1],'ai')).toContain('不同机场')

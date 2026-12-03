@@ -2,6 +2,7 @@ import {bytes,date,downloadTarget,downloadSpeed,downloadTone,downloadOutcome,key
 import {downloadGroup,servicePassed,serviceExecuted,serviceAvailability,serviceAvailabilitySummary,serviceIsProfile} from './sharedResults'
 import {groupSamples,latencySampleState,type TrendPoint,type SamplePoint,type HealthTone} from './presentation'
 import {unlockGroup} from './unlock'
+import {serviceDriftSummary} from './serviceDrift'
 export type Trigger='manual'|'scheduled'|'diagnostic'|'auto_pick'|'unknown'
 export const triggerLabel=(trigger?:string)=>({manual:'手动',scheduled:'定时',diagnostic:'有限诊断',auto_pick:'自动精选',unknown:'来源未知'}[trigger||'unknown']||'来源未知')
 export function manualRoundLabel(round:ManualRoundSummary){
@@ -30,14 +31,21 @@ export function serviceConclusion(a:Attempt){
  const r=a.result;if(!r)return stateLabel(a.execution_state)
  if(a.execution_state==='not_executed'||r.details?.execution_status==='not_executed'||r.outcome==='not_executed')return '未执行'
  if(['cancelled','interrupted','not_executed'].includes(r.outcome))return outcomeLabel(r.outcome)
- if(r.outcome==='flapping')return serviceAvailability(a)===0?`检测结论不一致（${r.details?.sample_success||0}/${r.details?.sample_total||0} 通过，含有证据的判据失败）`:'未确认（历史多次采样缺少明确判据证据）'
+ if(r.outcome==='flapping'){
+  const counts=serviceDriftSummary(a)?.counts
+  const passed=counts?.passedOverCompleted?`${counts.passedOverCompleted} 通过`:counts?.passed!==undefined?`已记录通过 ${counts.passed} 次`:''
+  if(serviceAvailability(a)===0)return `检测结论不一致（${[passed,'含有证据的判据失败'].filter(Boolean).join('，')}）`
+  return `未确认（${['历史多次采样结论不一致','缺少明确判据证据',passed].filter(Boolean).join('，')}）`
+ }
  if(r.outcome==='reachable')return 'HTTP 可达（业务／解锁未验证）'
- if(['matched','unlocked'].includes(r.outcome)&&!servicePassed(a))return '未确认（部分采样未确认或未完成）'
- if(r.outcome==='matched')return r.details?.sample_total?`探针规则通过（${r.details.sample_success}/${r.details.sample_total} 一致）`:'探针规则通过（仅此端点）'
- if(r.outcome==='unlocked'){
+ if(r.outcome==='matched'||r.outcome==='unlocked'){
+  if(!servicePassed(a))return '未确认（部分采样未确认或未完成）'
+  const counts=serviceDriftSummary(a)?.counts
+  const consistent=counts?.passed===counts?.completed?counts?.passedOverCompleted:undefined
+  if(r.outcome==='matched')return consistent?`探针规则通过（${consistent} 一致）`:'探针规则通过（仅此端点）'
   const group=unlockGroup(a.service_id||a.rule.service_id||'')
   const notes=[]
-  if(r.details?.sample_total)notes.push(`${r.details.sample_success}/${r.details.sample_total} 一致`)
+  if(consistent)notes.push(`${consistent} 一致`)
   if(a.rule.result_kind==='streaming_unlock'||group==='streaming'||group==='japan')notes.push('播放未验证')
   return notes.length?`解锁规则通过（${notes.join('，')}）`:'解锁规则通过'
  }

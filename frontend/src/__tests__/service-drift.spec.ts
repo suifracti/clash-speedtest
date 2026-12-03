@@ -12,6 +12,7 @@ import {homeModelKey} from '../components/home/homeModel'
 import MeasurementResults from '../components/MeasurementResults.vue'
 import GlobalChartTip from '../components/GlobalChartTip.vue'
 import NodeExitSummary from '../components/NodeExitSummary.vue'
+import ServiceSamplingEvidence from '../components/ServiceSamplingEvidence.vue'
 import {activeChartTip,hideChartTip} from '../chartTip'
 
 vi.hoisted(()=>Object.defineProperty(window,'localStorage',{configurable:true,value:{getItem:()=>null,setItem:()=>{},removeItem:()=>{}}}))
@@ -34,12 +35,16 @@ it('parses the persisted string array, sorts actual records and does not fabrica
  expect(serviceSampleRecords('[]')).toEqual([])
  const summary=serviceDriftSummary(makeAttempt('partial','flapping',details))!
  expect(summary).toMatchObject({planned:8,completed:2,passed:1,ipDrift:'true',regionDrift:'true',observedRegions:['JP','CN']})
- expect(summary.business).toContain('1/8 次通过 · 1 次地区受限 (CN)')
+ expect(summary.business).toContain('1/2 次通过 · 1 次地区受限 (CN)')
+ expect(summary.business).toContain('实际采样 2/8 次')
  expect(summary.observation).toContain('CF 观察 2 个出口 IP（IP 漂移）（不代表 Google）')
 })
 
 it.each([
- ['flapping',{...details,drift_samples_completed:'8'},'AGY 1/8 漂移','warn'],
+ ['flapping',{sample_total:'8',sample_planned:'8',sample_success:'1'},'AGY 1/8 漂移','warn'],
+ ['flapping',details,'AGY 1/2 漂移','warn'],
+ ['flapping',{sample_total:'2',sample_planned:'8',sample_success:'3'},'AGY 业务摇摆','warn'],
+ ['flapping',{sample_success:'1'},'AGY 业务摇摆','warn'],
  ['matched',{sample_planned:'8',sample_total:'8',sample_success:'8',google_region:'JP',ip_drift_detected:'false',region_drift_detected:'false'},'AGY 8/8 JP','good'],
  ['matched',{sample_planned:'4',sample_total:'4',sample_success:'4',google_region:'JP',ip_drift_detected:'true'},'AGY 4/4 漂移','warn'],
  ['matched',{sample_planned:'4',sample_total:'4',sample_success:'4',google_region:'JP',region_drift_detected:'true'},'AGY 4/4 漂移','warn'],
@@ -52,6 +57,36 @@ it.each([
  const item=group.attemptedItems[0]!
  expect(item.shortName+' '+item.shortStatus).toBe(label)
  expect(item.tone).toBe(tone)
+})
+
+it.each([
+ {sample_success:'1',sample_total:'0',sample_planned:'8'},
+ {sample_success:'3',sample_total:'2',sample_planned:'8'},
+ {sample_success:'3',sample_records:JSON.stringify(samples),sample_planned:'8'},
+ {sample_success:'1',sample_total:'2',drift_samples_completed:'3',sample_planned:'8'},
+ {sample_success:'1',sample_total:'2',sample_planned:'0'},
+ {sample_success:'1',sample_total:'4',sample_planned:'2'},
+ {sample_success:'1',sample_total:'2',sample_planned:'4',drift_samples_planned:'8'},
+ {sample_success:'1',sample_records:JSON.stringify([samples[0],null]),sample_planned:'8'},
+])('does not join contradictory counts in shared evidence or the short result',meta=>{
+ const a=makeAttempt('conflict','flapping',meta)
+ const summary=serviceDriftSummary(a)!
+ expect(summary.business).toContain('业务结论摇摆')
+ expect(summary.business).toContain('采样计数不一致')
+ for(const label of [summary.business,unlockResult(a).reason,unlockShortStatus(unlockResult(a),a)]){
+  expect(label).not.toMatch(/\d+\s*\/\s*\d+/)
+ }
+})
+
+it('shows saved sample positions without making their count the plan',()=>{
+ const a=makeAttempt('unknown-plan','flapping',{sample_success:'1',sample_records:JSON.stringify(samples)})
+ const wrapper=mount(ServiceSamplingEvidence,{props:{attempt:a}})
+ try{
+  expect(wrapper.text()).toContain('1/2 次通过')
+  expect(wrapper.text()).toContain('实际采样 2 次')
+  expect(wrapper.text()).not.toContain('实际采样 2/2')
+  expect(wrapper.get('.sample-strip-detail').text()).toContain('第 2 次 · 地区受限')
+ }finally{wrapper.unmount()}
 })
 
 it('does not use a Cloudflare-only country to describe a Google result',()=>{
@@ -158,7 +193,7 @@ it('shows saved samples and only makes executed samples interactive in the globa
  const wrapper=mount(GlobalChartTip)
  try{
   const tip=document.body.querySelector('.cst-chart-tip')!
-  expect(tip.textContent).toContain('1/8 次通过')
+  expect(tip.textContent).toContain('1/2 次通过')
   expect(tip.textContent).toContain('地区漂移')
   expect(tip.querySelectorAll('span.sample-chip.unstarted')).toHaveLength(6)
   expect(tip.querySelectorAll('button.sample-chip')).toHaveLength(2)

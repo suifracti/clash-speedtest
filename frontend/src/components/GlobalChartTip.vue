@@ -49,7 +49,7 @@ import ServiceSampleStrip from './ServiceSampleStrip.vue'
               <small v-if="item.reason" class="unlock-tip-reason">{{item.reason}}</small>
               <small v-if="item.sampling?.business" class="unlock-tip-reason" :class="{warn:item.sampling.flapping}">{{item.sampling.business}}</small>
               <small v-if="item.sampling?.observation" class="unlock-tip-reason" :class="{warn:item.sampling.ipDrift==='true'||item.sampling.regionDrift==='true'}">{{item.sampling.observation}}</small>
-              <ServiceSampleStrip v-if="item.sampling?.records?.length&&item.sampling.planned&&item.sampling.planned>1" compact :records="item.sampling.records" :planned="item.sampling.planned" :service-id="item.serviceId"/>
+              <ServiceSampleStrip v-if="item.sampling?.records?.length&&item.sampling.planned&&item.sampling.planned>1" compact :records="item.sampling.records" :planned="item.sampling.counts.planned" :service-id="item.serviceId"/>
             </li>
           </ul>
         </div>

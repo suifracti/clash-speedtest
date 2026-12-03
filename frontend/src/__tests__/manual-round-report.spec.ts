@@ -44,6 +44,24 @@ beforeEach(()=>{
 })
 afterEach(()=>{wrapper?.unmount();wrapper=undefined;w.dispose();document.body.innerHTML=''})
 
+it('separates passes out of actual samples from progress out of the plan in a saved Antigravity round',async()=>{
+ const summary:ManualRoundSummary={round_id:'ag-round',started_at:at,state:'finished',node_count:1,latency_count:0,download_count:0,service_count:1,service_ids:['antigravity']}
+ const service:Attempt={...jpNode,attempt_id:'ag-attempt',request_id:'ag-request',service_id:'antigravity',requested_at:at,execution_state:'completed',persistence_state:'saved',
+  rule:{service_id:'antigravity',name:'Google Antigravity',target_url:'https://fixture.invalid'},result:{outcome:'flapping',bytes_read:0,finished_at:at,details:{
+   sample_semantics_version:'2',sample_success:'1',sample_failure:'1',drift_samples_planned:'8',
+   sample_records:JSON.stringify([{index:1,outcome:'matched',status:'passed'},{index:2,outcome:'region_blocked',status:'blocked',google_region:'CN'}])
+  }}}
+ const item:MeasurementRoundItem={...jpNode,request_id:service.request_id,project:'service',service_id:'antigravity',execution_state:'completed',persistence_state:'saved',service}
+ vi.mocked(api.manualRound).mockResolvedValue({round_id:summary.round_id,started_at:at,trigger_type:'manual',state:'finished',items:[item]})
+ wrapper=mount(MeasurementRoundModal,{props:{summary},attachTo:document.body,global:{provide:{[workspaceKey as symbol]:w}}})
+ await flushPromises()
+ const row=document.querySelector('dialog tbody tr')!
+ expect(row.querySelector('td:nth-child(3) .mr-pill')?.textContent).toBe('检测结论不一致（1/2 通过，含有证据的判据失败）')
+ expect(row.querySelector('.service-sampling-evidence')?.textContent).toContain('1/2 次通过')
+ expect(row.querySelector('.service-sampling-evidence')?.textContent).toContain('实际采样 2/8 次')
+ expect(row.textContent).not.toMatch(/\d+\s*\/\s*0\b/)
+})
+
 it('summarizes, filters, exports CSV/Clash, and builds a non-auto-start retest draft from MeasurementRoundModal',async()=>{
  const summary:ManualRoundSummary={round_id:'round-unlock-1',started_at:at,state:'finished',node_count:2,latency_count:0,download_count:0,service_count:3,service_ids:['gemini_unlock','ippure_ip_quality']}
  const passedGemini:Attempt={...jpNode,attempt_id:'a1',request_id:'r1',service_id:'gemini_unlock',requested_at:at,finished_at:at,execution_state:'completed',persistence_state:'saved',rule:{service_id:'gemini_unlock',name:'Google Gemini',target_url:'https://gemini.google.com'},result:{outcome:'unlocked',bytes_read:100,finished_at:at,details:{

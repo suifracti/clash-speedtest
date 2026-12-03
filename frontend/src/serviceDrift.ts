@@ -20,6 +20,7 @@ export interface ServiceDriftSummary {
  planned?:number
  completed?:number
  passed?:number
+ counts:ServiceSampleCounts
  records:ServiceSampleRecord[]|null
  ipDrift:DriftState
  regionDrift:DriftState
@@ -32,6 +33,15 @@ export interface ServiceDriftSummary {
  observation:string
 }
 
+interface ServiceSampleCounts {
+ planned?:number
+ completed?:number
+ passed?:number
+ passedOverCompleted?:string
+ completedOverPlanned?:string
+ conflicting:boolean
+}
+
 export const singleServiceSample='单次 · 未查漂移'
 const string=(v:unknown)=>typeof v==='string'?v.trim():''
 function integer(v:unknown){
@@ -40,6 +50,8 @@ function integer(v:unknown){
  return Number.isSafeInteger(n)&&n>=0?n:undefined
 }
 const count=(v:unknown)=>{const n=integer(v);return n!==undefined&&n<=10?n:undefined}
+const knownCounts=(...values:(number|undefined)[])=>[...new Set(values.filter((v):v is number=>v!==undefined))]
+const ratio=(n?:number,d?:number)=>n!==undefined&&d!==undefined&&d>0&&n<=d?`${n}/${d}`:undefined
 function list(v:unknown){
  if(string(v).startsWith('[')){
   try{v=JSON.parse(string(v))}catch{return []}
@@ -48,30 +60,52 @@ function list(v:unknown){
 }
 const flag=(v:unknown):DriftState=>v===true||v==='true'?'true':v===false||v==='false'?'false':'unknown'
 const statuses=new Set<SampleStatus>(['passed','blocked','failed','unknown'])
-export function serviceSampleRecords(raw:unknown):ServiceSampleRecord[]|null{
+function sampleRecordArray(raw:unknown):unknown[]|null{
  let value:unknown=raw
  try{if(typeof value==='string')value=JSON.parse(value)}catch{return null}
- if(!Array.isArray(value)||value.length>10)return null
+ return Array.isArray(value)&&value.length<=10?value:null
+}
+function readSampleRecords(value:unknown[]|null):ServiceSampleRecord[]|null{
+ if(!value)return null
  const seen=new Set<number>(),records:ServiceSampleRecord[]=[]
  for(const entry of value){
   if(!entry||typeof entry!=='object')continue
-  const index=count(entry.index),outcome=string(entry.outcome),status=entry.status as SampleStatus
+  const row=entry as Record<string,unknown>
+  const index=count(row.index),outcome=string(row.outcome),status=row.status as SampleStatus
   if(!index||seen.has(index)||!outcome||!statuses.has(status))continue
   seen.add(index)
-  records.push({index,outcome,status,region:string(entry.region),google_region:string(entry.google_region),
-   cf_country:string(entry.cf_country),cf_colo:string(entry.cf_colo),ip:string(entry.ip),
-   ttfb_ms:integer(entry.ttfb_ms),duration_ms:integer(entry.duration_ms),http_status:integer(entry.http_status),reason:string(entry.reason)})
+  records.push({index,outcome,status,region:string(row.region),google_region:string(row.google_region),
+   cf_country:string(row.cf_country),cf_colo:string(row.cf_colo),ip:string(row.ip),
+   ttfb_ms:integer(row.ttfb_ms),duration_ms:integer(row.duration_ms),http_status:integer(row.http_status),reason:string(row.reason)})
  }
  return value.length&&!records.length?null:records.sort((a,b)=>a.index-b.index)
 }
+export const serviceSampleRecords=(raw:unknown)=>readSampleRecords(sampleRecordArray(raw))
 
 export function serviceDriftSummary(attempt?:Attempt,serviceId?:string):ServiceDriftSummary|undefined{
  if(!attempt?.result)return undefined
  const r=attempt.result,d=r.details||{},id=attempt.service_id||attempt.rule.service_id||serviceId
- const records=serviceSampleRecords(d.sample_records)
- const planned=count(d.drift_samples_planned)??count(d.sample_planned)??count(d.drift_samples)??count(attempt.rule.drift_samples)??(records?.length?records.at(-1)?.index:count(d.sample_total))
- const completed=count(d.drift_samples_completed)??count(d.sample_total)??records?.length
- const passed=count(d.sample_success)??records?.filter(s=>s.status==='passed').length
+ const storedRecords=sampleRecordArray(d.sample_records),records=readSampleRecords(storedRecords)
+ const plans=knownCounts(count(d.drift_samples_planned),count(d.sample_planned),count(d.drift_samples),count(attempt.rule.drift_samples))
+ const recordedCompleted=count(d.drift_samples_completed),legacyTotal=count(d.sample_total),recordedPassed=count(d.sample_success)
+ const completions=knownCounts(recordedCompleted,legacyTotal,records?.length)
+ const passes=knownCounts(recordedPassed,records?.filter(s=>s.status==='passed').length)
+ // Keep legacy classification inputs. Display ratios require a real plan and/or actual count.
+ const planned=plans[0]??(records?.length?records.at(-1)?.index:legacyTotal)
+ const completed=completions[0],passed=passes[0]
+ const partialRecords=!!storedRecords&&(!records||storedRecords.length!==records.length||records.some((s,i)=>s.index!==i+1))
+ const displayPlanned=plans.length===1&&plans[0]>0?plans[0]:undefined
+ const displayCompleted=completions.length===1?(partialRecords?recordedCompleted??legacyTotal:completed):undefined
+ const displayPassed=passes.length===1?(partialRecords?recordedPassed:passed):undefined
+ const failed=count(d.sample_failure)??0
+ const knownOutcomes=(displayPassed??0)+failed
+ const conflicting=plans.length>1||plans[0]===0||completions.length>1||passes.length>1||partialRecords
+  ||(displayCompleted!==undefined&&displayPlanned!==undefined&&displayCompleted>displayPlanned)
+  ||(displayCompleted!==undefined&&knownOutcomes>displayCompleted)||(displayPlanned!==undefined&&knownOutcomes>displayPlanned)
+  ||(displayPlanned!==undefined&&(records?.at(-1)?.index??0)>displayPlanned)
+ const sampleCounts:ServiceSampleCounts={planned:displayPlanned,completed:displayCompleted,passed:displayPassed,conflicting,
+  passedOverCompleted:conflicting?undefined:ratio(displayPassed,displayCompleted),
+  completedOverPlanned:conflicting?undefined:ratio(displayCompleted,displayPlanned)}
  const ipDrift=flag(d.ip_drift_detected),regionDrift=flag(d.region_drift_detected)
  const flapping=r.outcome==='flapping'||flag(d.flapping_detected)==='true'
  const observedIPs=list(d.observed_ips),observedRegions=list(d.observed_regions),observedColos=list(d.observed_colos)
@@ -81,14 +115,19 @@ export function serviceDriftSummary(attempt?:Attempt,serviceId?:string):ServiceD
  const outcomes=list(d.observed_outcomes)
  const rejected=records!==null?regionRejected.length:(outcomes.length===1&&outcomes[0]==='region_blocked'?count(d.sample_failure):undefined)
  const rejectedRegions=blockedRegions.length?blockedRegions:[...new Set(regionRejected.map(s=>ag?s.google_region:s.region).filter(Boolean))]
- const failed=count(d.sample_failure)??0
  const counts:string[]=[]
- if(passed!==undefined&&planned!==undefined)counts.push(`${passed}/${planned} 次通过`)
+ if(sampleCounts.passedOverCompleted)counts.push(`${sampleCounts.passedOverCompleted} 次通过`)
+ else if(displayPassed!==undefined)counts.push(`已记录通过 ${displayPassed} 次`)
  if(rejected)counts.push(`${rejected} 次地区受限${rejectedRegions.length?` (${rejectedRegions.join(', ')})`:''}`)
  else if(records===null&&(r.outcome==='region_blocked'||blockedRegions.length))counts.push(`已记录地区受限${blockedRegions.length?` (${blockedRegions.join(', ')})`:''}`)
  if(failed>(rejected||0))counts.push(`${failed-(rejected||0)} 次判据未通过`)
  if(flapping)counts.push('业务结论摇摆')
- if(planned!==undefined&&completed!==undefined)counts.push(`实际采样 ${completed}/${planned} 次`)
+ if(sampleCounts.completedOverPlanned)counts.push(`实际采样 ${sampleCounts.completedOverPlanned} 次`)
+ else{
+  if(displayCompleted!==undefined)counts.push(`实际采样 ${displayCompleted} 次`)
+  if(displayPlanned!==undefined)counts.push(`计划采样 ${displayPlanned} 次`)
+ }
+ if(conflicting)counts.push('采样计数不一致')
  if(multi&&r.outcome==='rate_limited')counts.push('限流提前停止')
  const regionLabel=ag||id==='google_region'?'Google 地区':attempt.rule.result_kind==='exit_profile'||attempt.rule.result_kind==='ip_quality'?'探针地区':'服务地区'
  const observations:string[]=[]
@@ -102,8 +141,8 @@ export function serviceDriftSummary(attempt?:Attempt,serviceId?:string):ServiceD
  const blockedIPs=list(d.blocked_ips)
  if(blockedIPs.length)observations.push(`${ag?'地区受限样本的 CF 观察 IP（不代表 Google）':'受限样本的观察 IP'}：${blockedIPs.join(', ')}`)
  if(multi&&!observations.length&&ipDrift==='unknown'&&regionDrift==='unknown')observations.push('出口 IP 与地区漂移未确认')
- return {planned,completed,passed,records,ipDrift,regionDrift,flapping,observedIPs,observedRegions,observedColos,observedOutcomes:outcomes,
-  business:multi?counts.join(' · '):planned===1?singleServiceSample:'',observation:observations.join(' · ')}
+ return {planned,completed,passed,counts:sampleCounts,records,ipDrift,regionDrift,flapping,observedIPs,observedRegions,observedColos,observedOutcomes:outcomes,
+  business:multi||flapping||conflicting?counts.join(' · '):planned===1?singleServiceSample:'',observation:observations.join(' · ')}
 }
 
 export function serviceSampleConclusion(sample:ServiceSampleRecord){

@@ -17,6 +17,7 @@ it('does not turn legacy mixed unknown samples into evidenced business failure',
   const a=attempt('netflix_unlock','flapping');a.result!.details={sample_total:'2',sample_success:'1',sample_failure:'1',observed_outcomes:outcomes};const raw=JSON.stringify(a)
   expect(serviceAvailability(a)).toBeNull();expect(serviceComparisonGroup([a],['netflix_unlock']).complete).toBe(false)
   expect(durableRoundPoints([round([a])],'service')[0].value).toBeNull();expect(serviceConclusion(a)).not.toMatch(/漂移/);expect(JSON.stringify(a)).toBe(raw)
+  expect(points(workspace([a]),n,'service')[0].description).not.toContain('0/0')
  }
 })
 it('limits playback wording to media unlock results, including older saved rules',()=>{
@@ -32,6 +33,44 @@ it('retains observed business rejection in legacy and versioned mixed results',(
   expect(serviceAvailability(a)).toBe(0);expect(serviceConclusion(a)).toContain('检测结论不一致');expect(serviceConclusion(a)).not.toContain('IP漂移')
  }
  const a=attempt('netflix_unlock','flapping');a.result!.details={sample_semantics_version:'2',sample_failure:'0',sample_unknown:'2'};expect(serviceAvailability(a)).toBeNull()
+})
+it.each([
+ ['without denominators',{sample_success:'1'}],
+ ['with passes exceeding actual samples',{sample_success:'3',sample_total:'2',sample_planned:'8'}],
+ ['with passes exceeding planned samples',{sample_success:'3',sample_planned:'2'}],
+ ['with zero actual samples',{sample_success:'1',sample_total:'0',sample_planned:'8'}],
+ ['with contradictory actual totals',{sample_success:'1',sample_total:'2',drift_samples_completed:'4',sample_planned:'8'}],
+])('keeps evidenced flapping without guessing a ratio %s',(_name,counts)=>{
+ const a=attempt('antigravity','flapping')
+ a.result!.details={sample_semantics_version:'2',sample_failure:'1',...counts}
+ expect(serviceAvailability(a)).toBe(0)
+ expect(serviceConclusion(a)).toContain('检测结论不一致')
+ expect(serviceConclusion(a)).toContain('含有证据的判据失败')
+ expect(serviceConclusion(a)).toContain(`已记录通过 ${counts.sample_success} 次`)
+ expect(serviceConclusion(a)).not.toMatch(/\d+\s*\/\s*\d+/)
+})
+it('keeps an ambiguous denominator-free mixed result unconfirmed',()=>{
+ const a=attempt('antigravity','flapping')
+ expect(serviceAvailability(a)).toBeNull()
+ expect(serviceConclusion(a)).toMatch(/未确认.*结论不一致/)
+ expect(serviceConclusion(a)).not.toMatch(/\d+\s*\/\s*\d+/)
+})
+it.each([['1','8'],['2','4']])('shows %s/%s for a complete mixed round', (passed,total)=>{
+ const a=attempt('antigravity','flapping')
+ a.result!.details={sample_semantics_version:'2',sample_success:passed,sample_total:total,sample_planned:total,sample_failure:'1'}
+ expect(serviceConclusion(a)).toBe(`检测结论不一致（${passed}/${total} 通过，含有证据的判据失败）`)
+})
+it('retains normal verdict wording without displaying malformed pass ratios',()=>{
+ const matched=attempt('chatgpt_web','matched')
+ matched.result!.details={sample_success:'2',sample_total:'2'}
+ expect(serviceConclusion(matched)).toBe('探针规则通过（2/2 一致）')
+ matched.result!.details={sample_success:'0',sample_total:'0'}
+ expect(serviceConclusion(matched)).toBe('探针规则通过（仅此端点）')
+ const unlocked=attempt('netflix_unlock','unlocked')
+ unlocked.result!.details={sample_total:'2'}
+ expect(serviceConclusion(unlocked)).toBe('解锁规则通过（播放未验证）')
+ expect(serviceConclusion(attempt('antigravity','region_blocked'))).toMatch(/^判据未通过/)
+ expect(serviceConclusion(attempt('antigravity','timed_out'))).toBe('未确认（超时）')
 })
 it('does not present partial unknown or unfinished samples as a full pass',()=>{
  for(const details of [{sample_unknown:'1'},{sample_cancelled:'1'},{sample_not_executed:'1'},{sample_unstarted:'1'},{sample_completion:'partial'}])for(const outcome of ['matched','unlocked']){

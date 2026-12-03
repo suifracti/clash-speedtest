@@ -172,7 +172,7 @@ it('shows completed service samples, unstarted slots and both drift and rejectio
  w.queue.value=[{id:attempt.attempt_id,node,project:'service',serviceId:'antigravity',state:'completed',attempt}]
  attach(QueueModal)
  const row=new DOMWrapper(document.querySelector('.queue-row')!)
- expect(row.text()).toContain('1/4 次通过 · 1 次地区受限 (CN)')
+ expect(row.text()).toContain('1/2 次通过 · 1 次地区受限 (CN)')
  expect(row.text()).toContain('CF 观察 2 个出口 IP（IP 漂移）（不代表 Google）')
  expect(row.findAll('.sample-chip.unstarted')).toHaveLength(2)
  expect(row.get('.sample-strip-detail').text()).toContain('第 2 / 4 次 · 地区受限')

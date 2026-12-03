@@ -15,7 +15,7 @@ const multi=computed(()=>(summary.value?.planned??0)>1)
   <div v-if="multi&&summary.records===null">旧记录未保存逐次明细，以下为汇总结果</div>
   <div v-if="summary.business" :class="{warn:summary.flapping}">{{summary.business}}</div>
   <div v-if="summary.observation" :class="{warn:summary.ipDrift==='true'||summary.regionDrift==='true'}">{{summary.observation}}</div>
-  <ServiceSampleStrip v-if="multi&&summary.records!==null&&summary.planned" :key="attempt?.attempt_id" :records="summary.records" :planned="summary.planned" :service-id="service"/>
+  <ServiceSampleStrip v-if="multi&&summary.records!==null" :key="attempt?.attempt_id" :records="summary.records" :planned="summary.counts.planned" :service-id="service"/>
  </div>
 </template>
 

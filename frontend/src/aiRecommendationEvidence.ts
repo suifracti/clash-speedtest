@@ -59,8 +59,11 @@ export function aiRound(a:Attempt, rule:ServiceRule):AiRound {
  else if(outcome==='flapping')parts.push('混合记录，业务结论待确认')
  else if(!samplePass(outcome))parts.push(outcomeLabel(outcome))
  else parts.push('业务证据不完整')
- if(planned && passed!==undefined)parts.push(`${passed}/${planned} ${entryOnly?'次入口判据通过':'次通过'}`)
+ const counts=summary?.counts,label=entryOnly?'次入口判据通过':'次通过'
+ if(!conflictingCounts&&passed===counts?.passed&&counts?.passedOverCompleted)parts.push(`${counts.passedOverCompleted} ${label}`)
+ else if(!conflictingCounts&&passed!==undefined&&passed===counts?.passed)parts.push(`已记录 ${passed} ${label}`)
  if(conflictingCounts)parts.push('逐次记录与汇总计数不一致')
+ else if(counts?.conflicting)parts.push('采样计数不一致')
  if(records?.length){
   const reasons=new Map<string,number>()
   for(const s of records){
@@ -76,7 +79,7 @@ export function aiRound(a:Attempt, rule:ServiceRule):AiRound {
   if(a.result && (!planned||planned>1))parts.push('仅有汇总记录')
  }
  if(planned===1)parts.push('单次采样')
- if(planned!==undefined && completed!==undefined && completed<planned)parts.push(`已采 ${completed}/${planned}`)
+ if(counts?.completedOverPlanned&&counts.completed!==counts.planned)parts.push(`已采 ${counts.completedOverPlanned}`)
  const google=ag?[...new Set([...(summary?.observedRegions||[]),...(records||[]).map(s=>s.google_region),d.google_region].map(regionCode).filter(Boolean))]:[]
  const cfCountries=ag?[...new Set([...(records||[]).map(s=>s.cf_country),d.cf_country||d.country_code].map(regionCode).filter(Boolean))]:[]
  const ips=ag?[...new Set([...(summary?.observedIPs||[]),...(records||[]).map(s=>s.ip),d.ip].filter((v):v is string=>typeof v==='string' && !!v.trim()))]:[]

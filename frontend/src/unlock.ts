@@ -106,11 +106,13 @@ export function unlockShortName(id:string,fallback:string){
 export function unlockShortStatus(result:ReturnType<typeof unlockResult>,attempt?:Attempt){
  const drift=serviceDriftSummary(attempt)
  const ag=(attempt?.service_id||attempt?.rule.service_id)==='antigravity'
+ const passRatio=drift?.counts.passedOverCompleted
+ if(drift?.flapping&&!passRatio)return '业务摇摆'
  if(drift?.planned&&drift.planned>1){
-  const ratio=drift.passed===undefined?'':`${drift.passed}/${drift.planned} `
-  if(ag&&ratio&&drift.passed===0&&attempt?.result?.outcome==='region_blocked')return ratio+(result.region==='CN'?'送中':'地区受限')
+  const ratio=passRatio?passRatio+' ':''
+  if(ag&&ratio&&drift.counts.passed===0&&attempt?.result?.outcome==='region_blocked')return ratio+(result.region==='CN'?'送中':'地区受限')
   if(drift.flapping||drift.ipDrift==='true'||drift.regionDrift==='true')return ratio+'漂移'
-  if(ag&&ratio&&result.state==='available'&&drift.passed===drift.planned)return ratio+(result.region||'可用')
+  if(ag&&ratio&&result.state==='available'&&drift.counts.passed===drift.counts.planned)return ratio+(result.region||'可用')
  }
  if(result.state==='available'){
   if(result.label.startsWith('完整'))return result.region?`完整 ${result.region}`:'完整'

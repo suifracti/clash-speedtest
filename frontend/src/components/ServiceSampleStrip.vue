@@ -2,15 +2,18 @@
 import {computed,ref,watch} from 'vue'
 import {serviceSampleConclusion,type ServiceSampleRecord} from '../serviceDrift'
 
-const props=defineProps<{records:ServiceSampleRecord[];planned:number;serviceId?:string;compact?:boolean}>()
+const props=defineProps<{records:ServiceSampleRecord[];planned?:number;serviceId?:string;compact?:boolean}>()
 const selected=ref<number>()
 watch(()=>props.records,()=>{selected.value=props.records.find(s=>s.status!=='passed')?.index??props.records[0]?.index},{immediate:true})
 const ag=computed(()=>props.serviceId==='antigravity')
+const plan=computed(()=>props.planned&&props.planned>=(props.records.at(-1)?.index??0)?props.planned:undefined)
 const slots=computed(()=>{
+ if(!plan.value)return props.records.map(record=>({index:record.index,record}))
  const byIndex=new Map(props.records.map(record=>[record.index,record]))
- return Array.from({length:props.planned},(_,i)=>({index:i+1,record:byIndex.get(i+1)}))
+ return Array.from({length:plan.value},(_,i)=>({index:i+1,record:byIndex.get(i+1)}))
 })
 const active=computed(()=>props.records.find(record=>record.index===selected.value))
+const title=computed(()=>plan.value?`本次逐次采样（第 1–${plan.value} 次）`:'本次逐次采样')
 const label=(record?:ServiceSampleRecord)=>{
  if(!record)return '—'
  const region=ag.value?record.google_region:record.region
@@ -25,8 +28,8 @@ const label=(record?:ServiceSampleRecord)=>{
 </script>
 
 <template>
- <div class="service-sample-strip" :class="{compact}" :aria-label="compact?'本次逐次采样':'本次逐次采样（第 1–'+planned+' 次）'">
-  <strong v-if="!compact" class="sample-strip-title">本次逐次采样（第 1–{{planned}} 次）</strong>
+ <div class="service-sample-strip" :class="{compact}" :aria-label="compact?'本次逐次采样':title">
+  <strong v-if="!compact" class="sample-strip-title">{{title}}</strong>
   <div class="sample-strip-slots">
    <template v-for="{index,record} in slots" :key="index">
     <button v-if="record" type="button" class="sample-chip" :class="record.status" :aria-label="'第 '+index+' 次 · '+serviceSampleConclusion(record)+(label(record)?' · '+label(record):'')" :aria-pressed="selected===index"
@@ -35,7 +38,7 @@ const label=(record?:ServiceSampleRecord)=>{
    </template>
   </div>
   <div v-if="active" class="sample-strip-detail">
-   <strong>第 {{active.index}} / {{planned}} 次 · {{serviceSampleConclusion(active)}}</strong>
+   <strong>第 {{active.index}}{{plan?' / '+plan:''}} 次 · {{serviceSampleConclusion(active)}}</strong>
    <span v-if="ag">Google 判定 {{active.google_region||'未返回'}}</span>
    <span v-if="ag">CF 观察 {{active.cf_country||'国家未记录'}}{{active.cf_colo?' ('+active.cf_colo+')':''}}{{active.ip?' '+active.ip:''}}（不代表 Google）</span>
    <span v-else-if="active.region||active.ip||active.cf_colo">{{[active.region,active.ip,active.cf_colo].filter(Boolean).join(' · ')}}</span>
