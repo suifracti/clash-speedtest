@@ -59,6 +59,11 @@ function runningRefreshJob():SubscriptionRefreshJob{
 
 const wrappers:VueWrapper[]=[]
 const workspaces:ReturnType<typeof createWorkspace>[]=[]
+async function showDetailedColumns(wrapper:VueWrapper){
+  const toggle=wrapper.get('nav[aria-label="列表密度"]').findAll('button').find(button=>button.text()==='详细')!
+  await toggle.trigger('click')
+  await flushPromises()
+}
 function attachHome(options:{airports?:Airport[];nodes?:NodeOption[]}={}){
   const workspace=createWorkspace();workspaces.push(workspace)
   workspace.airports.value=options.airports||airports();workspace.nodes.value=options.nodes||nodes();workspace.setAirports(workspace.airports.value.map(airport=>airport.id))
@@ -136,6 +141,7 @@ it('reads the full filtered seven-day scope for the detailed verdict sort',async
   workspace.project.value='latency';await flushPromises()
   const scopes=vi.mocked(api.latencyHistoryScopes)
   expect(scopes).toHaveBeenCalledTimes(20)
+  await showDetailedColumns(wrapper)
   const verdict=wrapper.findAll('.hd-column-sort').find(button=>button.text()==='结论')!
   await verdict.trigger('click');await flushPromises()
   expect(new Set(scopes.mock.calls.map(([node])=>key(node)))).toEqual(new Set(fixture.map(key)))
@@ -213,6 +219,7 @@ it('sorts known seven-day values immediately and waits for complete evidence onl
 it('explains tied values and absent values without claiming the click was ignored',async()=>{
  const fixture=nodes().filter(n=>n.profile_id===profileIds[0]).slice(0,2)
  const {workspace,wrapper}=attachHome({nodes:fixture});workspace.project.value='latency';await flushPromises()
+ await showDetailedColumns(wrapper)
  const sort=wrapper.findAll('.hd-column-sort')
  await sort.find(button=>button.text()==='波动幅度')!.trigger('click');await flushPromises()
  expect(wrapper.text()).toContain('这一列没有可排序的读数')
@@ -230,6 +237,7 @@ it('sorts a station across pages, restores the previous order, and exposes page 
   vi.mocked(api.latencyHistory).mockImplementation(async n=>({tests:n.node_key===last.node_key?[test(last,22)]:n.node_key===first.node_key?[test(first,95)]:[],has_more:false,complete:true}))
   const {workspace,wrapper}=attachHome({nodes:fixture});workspace.project.value='latency';await flushPromises()
   const rows=()=>wrapper.findAll('.hd-row-scroll [data-node-key]').map(r=>r.attributes('data-node-key'))
+  await showDetailedColumns(wrapper)
   const original=rows(),button=wrapper.findAll('.hd-column-sort').find(b=>b.text()==='Cloudflare')!
   expect(original).not.toContain(key(last))
   await button.trigger('click');await flushPromises()
