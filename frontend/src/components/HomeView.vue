@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {readerIdentity} from './home/observationReading'
-import {scopeReading,type Business,type Segment} from './home/observationScope'
+import {useObservationScope} from './home/useObservationScope'
+import {type Business,type Segment} from './home/observationScope'
 import {exitLanding} from '../exitLanding'
 import {entryCountry,isAnycast,routeKind} from '../entryPath'
 import {ascending} from '../columnSort'
@@ -45,7 +46,7 @@ function showService(n:NodeOption,id:string){const a=shownService(n,id);if(a)ser
 const nodeActivities=computed(()=>{const result:Record<string,{state:string;label:string}>={};for(const q of w.queue.value){const k=key(q.node),state=w.pendingStart.value&&(q.id===w.pendingStart.value.requestId||w.pendingStart.value.kind==='latency'&&q.project==='latency'&&q.state==='running'&&!q.batchId)?'unknown':q.attempt?.persistence_state==='saving'?'saving':q.attempt?.persistence_state==='failed'?'save_failed':q.state;const rank=(s:string)=>({running:6,cancelling:7,saving:5,queued:4,save_failed:3,failed:2,completed:1}[s]||0);if(!result[k]||rank(state)>rank(result[k].state))result[k]={state,label:({unknown:'启动待确认',running:'检测中',cancelling:'正在取消',saving:'结果已到 · 保存中',queued:'等待检测',save_failed:'保存失败 · 结果保留',failed:'检测已结束 · 查看结果',completed:'检测已结束',cancelled:'已取消',not_executed:'未执行'} as Record<string,string>)[state]||state}}return result})
 const qualityView=ref(true),compareOpen=ref(false),compareTarget=ref(w.displayTarget.value),qualityGate=ref('all'),qualitySort=ref('existing'),protocolFilter=ref('all')
 const qualityData=ref<Record<string,QualityEvidence>>({}),qualityErrors=ref<Record<string,string>>({}),qualityLoading=ref(false),qualityCutoff=ref(new Date().toISOString())
-const qualityGeneration=ref(0)
+const qualityGeneration=ref(0),scopeRevision=ref(0)
 const siteTarget=ref('cloudflare'),siteSort=ref<SiteQualityMetric|'existing'>('existing'),siteGate=ref('all')
 const siteSummaries=computed(()=>Object.fromEntries(w.proxyNodes.value.flatMap(n=>{const e=qualityData.value[key(n)];return e?[[key(n),multiSiteQuality(n,e)]]:[]})))
 const selectedSite=(n:NodeOption)=>siteSummaries.value[key(n)]?.find(s=>s.targetId===siteTarget.value)
@@ -68,7 +69,7 @@ function flushQualityBuffer(active:number){
 function resetQualityState(){qualityGeneration.value++;clearQualityBuffer();latestServiceCache.clear();qualityData.value={};qualityErrors.value={}}
 let qualityReaders=0
 async function readQualityNodes(nodes:NodeOption[],refresh=false,needed?:()=>boolean){
- if(refresh){resetQualityState();qualityCutoff.value=new Date().toISOString()}
+ if(refresh){scopeRevision.value++;resetQualityState();qualityCutoff.value=new Date().toISOString()}
  const active=qualityGeneration.value,until=qualityCutoff.value
  const since=new Date(Date.parse(until)-w.hours.value*3600000).toISOString()
  const missing=(k:string)=>!qualityData.value[k]&&!pendingQualityData[k]
@@ -120,6 +121,7 @@ let appliedQualityVersion=savedQualityVersion.value
 watch([savedQualityVersion,()=>w.busy.value],([version,busy])=>{
  if(busy||version===appliedQualityVersion)return
  appliedQualityVersion=version
+ scopeRevision.value++
  resetQualityState();qualityLoading.value=false;qualityCutoff.value=new Date().toISOString()
  if(w.page.value!=='home')return
  if(qualityView.value||modeQualityNeedsAll()||metricHeader.value||compareOpen.value)void readCurrentQuality(compareOpen.value?qualityCompareNodes.value:[])
@@ -177,25 +179,27 @@ const scopeNodes=computed(()=>{let list=w.filteredNodes.value;if(!qualityView.va
  if(qualitySort.value!=='existing'&&allQualityReady.value)list=[...list].sort((a,b)=>{const ga=qualitySummaries.value[key(a)],gb=qualitySummaries.value[key(b)],ea=qualityData.value[key(a)],eb=qualityData.value[key(b)];const valid=(g:typeof ga,e:QualityEvidence|undefined)=>!!g&&!!e&&latencyReadComplete(e,g)&&g.comparable&&(qualitySort.value==='observed'?g.success>=1:!g.insufficient)&&(qualitySort.value!=='p95'||g.success>=20);const av=valid(ga,ea),bv=valid(gb,eb);if(av!==bv)return av?-1:1;if(!av)return 0;const group=ga.key.localeCompare(gb.key);if(group)return group;return qualitySort.value==='rate'?(gb.successRate||0)-(ga.successRate||0):(qualitySort.value==='p95'?ga.p95! -gb.p95!:ga.p50! -gb.p50!)})
  return list})
 const scopeBusiness=ref<Business>('latency'),scopeSegment=ref<Segment|null>(null)
+const scopePriority=shallowRef<NodeOption[]>([])
+const observations=useObservationScope(scopeNodes,scopeBusiness,w.hours,qualityCutoff,scopeRevision,()=>scopePriority.value)
 const scopeSummaries=computed(()=>{
  const nodes=scopeNodes.value,counts={good:0,warn:0,bad:0,empty:0,unread:0}
  const segments=new Map<NodeOption,Segment>()
- let latest=''
+ let latest='',anomaly: {at:string;name:string;segment:Segment}|undefined,errors=0
  for(const node of nodes){
-  const reading=scopeReading(node,scopeBusiness.value,qualityData.value[key(node)])
+  const reading=observations.reading(node)??{segment:'unread' as const,at:''}
+  if(observations.failed(node))errors++
+  if((reading.segment==='bad'||reading.segment==='warn')&&reading.at&&(!anomaly||Date.parse(reading.at)>Date.parse(anomaly.at))){
+   anomaly={at:reading.at,name:nodeDisplayName(node),segment:reading.segment}
+  }
   counts[reading.segment]++
   segments.set(node,reading.segment)
   if(reading.at&&(!latest||Date.parse(reading.at)>Date.parse(latest)))latest=reading.at
  }
- return {counts,segments,latest,total:nodes.length}
+ return {counts,segments,latest,anomaly,errors,total:nodes.length}
 })
 const baseVisibleNodes=computed(()=>scopeSegment.value?scopeNodes.value.filter(n=>scopeSummaries.value.segments.get(n)===scopeSegment.value):scopeNodes.value)
-const scopeFilterRead=computed(()=>scopeSegment.value?JSON.stringify([qualityGeneration.value,w.hours.value,scopeBusiness.value,scopeSegment.value,scopeNodes.value.map(key)]):'')
-watch(scopeFilterRead,token=>{
- currentPage.value=1
- if(token&&atHome.value)void readQualityNodes(scopeNodes.value,false,()=>atHome.value&&scopeFilterRead.value===token)
-})
-const scopeReadPending=computed(()=>!!scopeSegment.value&&scopeNodes.value.some(n=>!qualityData.value[key(n)]&&!qualityErrors.value[key(n)]))
+watch(scopeSegment,()=>{currentPage.value=1})
+const scopeReadPending=computed(()=>!!scopeSegment.value&&observations.pending.value)
 const headerReadScope=computed(()=>metricHeader.value?JSON.stringify(baseVisibleNodes.value.map(key).sort()):'')
 watch(headerReadScope,scope=>{if(scope&&w.page.value==='home')void readCurrentQuality()})
 function modeQualityNeedsAll(){
@@ -204,7 +208,7 @@ function modeQualityNeedsAll(){
 const pinnedNode=shallowRef<NodeOption|null>(null)
 function readCurrentQuality(extra:NodeOption[]=[],refresh=false){
  const full=modeQualityNeedsAll(),sortScope=headerReadScope.value
- const nodes=full?w.proxyNodes.value:scopeSegment.value?scopeNodes.value:sortScope?baseVisibleNodes.value:refresh?pageNodes.value:rowWindow.rendered.value
+ const nodes=full?w.proxyNodes.value:sortScope?baseVisibleNodes.value:refresh?pageNodes.value:rowWindow.rendered.value
  if(pinnedNode.value)extra=[...extra,pinnedNode.value]
  const unique=extra.length?[...new Map([...nodes,...extra].map(node=>[key(node),node])).values()]:nodes
  return readQualityNodes(unique,refresh,()=>atHome.value&&(full?modeQualityNeedsAll():!sortScope||headerReadScope.value===sortScope))
@@ -296,6 +300,7 @@ const chosen=computed(()=>w.airports.value.filter(a=>w.selectedAirportIds.value?
 
 const atHome=computed(()=>w.page.value==='home')
 const rowWindow=useWorkbenchWindow(pageNodes,atHome)
+watch(rowWindow.rendered,nodes=>scopePriority.value=nodes,{immediate:true,flush:'sync'})
 const weeklyRefreshPage=shallowRef<NodeOption[]>()
 const weeklyDemand=computed(()=>{
  const nodes=w.page.value!=='home'||!usesWeeklyHistory.value?[]:qualityGate.value==='response'?w.proxyNodes.value:weeklyFullScope.value?baseVisibleNodes.value:weeklyRefreshPage.value===pageNodes.value?pageNodes.value:rowWindow.rendered.value
@@ -568,7 +573,7 @@ watch(()=>w.hours.value,()=>{presentation.clear();monitorGeneration++;monitorFet
 watch([rowWindow.rendered,qualityView,qualityScopeKey,atHome],([nodes,quick,scope,home],[,,previousScope])=>{
  if(previousScope!==undefined&&scope!==previousScope){resetQualityState();qualityLoading.value=false}
  if(!home)return
- if(modeQualityNeedsAll()||scopeSegment.value||metricHeader.value){void readCurrentQuality();return}
+ if(modeQualityNeedsAll()||metricHeader.value){void readCurrentQuality();return}
  if(quick)void readQualityNodes(nodes,false,()=>atHome.value&&rowWindow.rendered.value===nodes)
 },{immediate:true})
 watch(()=>w.hours.value,()=>{if(atHome.value&&(qualityView.value||modeQualityNeedsAll()||metricHeader.value))void readCurrentQuality([],true);else{resetQualityState();qualityCutoff.value=new Date().toISOString()}})
@@ -600,7 +605,7 @@ watch(servicePage,closeHover)
 watch(servicePages,count=>servicePage.value=Math.min(servicePage.value,count))
 watch([()=>w.project.value,()=>w.hours.value,currentPage],closeHover)
 watch(()=>w.displayTarget.value,()=>{if(keepOpen.value&&hoverNode.value){activeRound.value=null;inlineTab.value='history'}else closeHover()})
-provide(homeModelKey,{pinnedNode,scopeBusiness,scopeSegment,scopeSummaries,refreshQuality:()=>readCurrentQuality([],true),historyPlaceholder,rowWindow,refreshWeekly,weeklyStats,weeklyErrors,weeklyProgress,weeklyReady,headerSort,headerSortReady,headerSortNote,sortHeader,compareOpen,compareTarget,compareNodes:qualityCompareNodes,compareCompatible,comparisonDownloadStatus,closeComparison,servicePoints:(n:NodeOption,id:string)=>presentation.points(n,'service',w.displayTarget.value,id),hiddenSelectedCount,qualityFiltersPending,monitorData,monitorErrors,monitorHTTPErrors,httpPoints,visibleServices,servicePage,servicePages,servicesPerPage,chosen,filterProfiles,protocolChoices,protocolFilter,qualityGate,qualitySort,qualityLoading,qualityErrors,qualityCutoff,allQualityReady,readQualityNodes,siteSummaries,pageSize,setPageSize,pageNodes,visibleNodes,runNodes,currentPage,totalPages,picker,filterRegions,qualityData,nodeActivities,displayServices,sourceLabel,metricPoint,latestLatencyRound,latencyRowPoint,rowVerdict,siteMetric,siteContext,siteReason,sitePoints,rowPoints,downloadMetric,downloadMetricTone,downloadMetricContext,serviceMetric,serviceTone,shownService,showService,showServiceEvidence,hoverNode,hoverMode,hoverTarget,hoverService,hoverPoints,activeRound,inlineTab,inlineHistorySource,keepOpen,inspectRound,openRound,leaveRound,keepRound,closeHover,expandHistory,openComparison,openCombinedPlan,runLabel})
+provide(homeModelKey,{scopeActive:observations.active,retryScope:observations.retry,pinnedNode,scopeBusiness,scopeSegment,scopeSummaries,refreshQuality:()=>readCurrentQuality([],true),historyPlaceholder,rowWindow,refreshWeekly,weeklyStats,weeklyErrors,weeklyProgress,weeklyReady,headerSort,headerSortReady,headerSortNote,sortHeader,compareOpen,compareTarget,compareNodes:qualityCompareNodes,compareCompatible,comparisonDownloadStatus,closeComparison,servicePoints:(n:NodeOption,id:string)=>presentation.points(n,'service',w.displayTarget.value,id),hiddenSelectedCount,qualityFiltersPending,monitorData,monitorErrors,monitorHTTPErrors,httpPoints,visibleServices,servicePage,servicePages,servicesPerPage,chosen,filterProfiles,protocolChoices,protocolFilter,qualityGate,qualitySort,qualityLoading,qualityErrors,qualityCutoff,allQualityReady,readQualityNodes,siteSummaries,pageSize,setPageSize,pageNodes,visibleNodes,runNodes,currentPage,totalPages,picker,filterRegions,qualityData,nodeActivities,displayServices,sourceLabel,metricPoint,latestLatencyRound,latencyRowPoint,rowVerdict,siteMetric,siteContext,siteReason,sitePoints,rowPoints,downloadMetric,downloadMetricTone,downloadMetricContext,serviceMetric,serviceTone,shownService,showService,showServiceEvidence,hoverNode,hoverMode,hoverTarget,hoverService,hoverPoints,activeRound,inlineTab,inlineHistorySource,keepOpen,inspectRound,openRound,leaveRound,keepRound,closeHover,expandHistory,openComparison,openCombinedPlan,runLabel})
 onMounted(()=>monitorTimer=setInterval(()=>{if(w.page.value==='home'&&document.visibilityState==='visible'){readMonitor(true);void readWindowHistory(rowWindow.rendered.value)}},30000));onBeforeUnmount(()=>{weeklyGeneration++;weeklyWaiting.clear();clearWeeklyBuffer();qualityGeneration.value++;clearQualityBuffer();latestServiceCache.clear();historyDemand=[];monitorQueue=[];monitorFetchedAt.clear();presentation.clear();monitorGeneration++;clearTimeout(hoverTimer);clearInterval(monitorTimer)})
 </script>
 <template>

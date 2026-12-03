@@ -342,7 +342,7 @@ const overviewLatencyMap=computed(()=>showVerdict.value?Object.fromEntries(rende
  const difference=compareTarget?siteDifference(curPoint,prevPoint,compareTarget):'—'
  const curHasSamples=siteData.some(s=>s.total>0)
  const comparable=prevPoint&&difference!=='不可比'&&difference!=='—'
- const delta=comparable?{label:(sites.value.find(s=>s.id===compareTarget)?.name||'')+' '+difference,tone:'muted' as const}:null
+ const delta=comparable?{label:(sites.value.find(s=>s.id===compareTarget)?.name||'')+' 较前次 '+difference,tone:'muted' as const}:null
  const compareTip=delta?{text:'较同条件前次 '+date(prevPoint?.time)+' · '+delta.label,tone:'muted' as const}:null
  const tipSites=siteData.map(s=>({
   name:s.name,

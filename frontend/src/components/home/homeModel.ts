@@ -21,9 +21,11 @@ export function weeklyHistoryKey(node:NodeOption){return JSON.stringify([key(nod
 // only read it through this model so behaviour stays identical across designs.
 export interface HomeModel {
  pinnedNode:Ref<NodeOption|null>
+ scopeActive:Ref<boolean>
+ retryScope:()=>void
  scopeBusiness:Ref<import('./observationScope').Business>
  scopeSegment:Ref<import('./observationScope').Segment|null>
- scopeSummaries:ComputedRef<{counts:Record<import('./observationScope').Segment,number>;latest:string;total:number}>
+ scopeSummaries:ComputedRef<{counts:Record<import('./observationScope').Segment,number>;latest:string;total:number;errors:number;anomaly?:{at:string;name:string;segment:import('./observationScope').Segment}}>
  refreshWeekly:()=>void
  weeklyStats:Ref<Record<string,WeeklySummary>>
  weeklyErrors:Ref<Record<string,string>>

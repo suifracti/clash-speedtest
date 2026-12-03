@@ -4,7 +4,7 @@ import LatencyObservation from '../components/home/LatencyObservation.vue'
 import {manualLatencyPoint,monitorRoundPoints} from '../presentation'
 import {durableRoundPoints} from '../measurementRounds'
 import type {LatencyTest,MeasurementRound,MonitorSample} from '../domain'
-import {canonicalRound,roundRevision,siteDifference,siteObservation} from '../components/home/observationReading'
+import {canonicalRound,roundRevision,siteComparison,siteDifference,siteObservation} from '../components/home/observationReading'
 
 const at='2026-11-20T14:00:00Z',url='https://www.gstatic.com/generate_204'
 const scope={profile_id:'sub',node_key:'node',node_identity_key:'identity',config_revision_key:'rev'}
@@ -20,6 +20,8 @@ describe('saved observation reading',()=>{
  it('requires actual endpoint, sampling plan and metric basis before reporting a delta',()=>{
   const current=point('a',100,'192.0.2.1'),prior=point('b',50,'192.0.2.1')
   expect(siteDifference(current,prior,'google')).toBe('+50 ms')
+  expect(siteComparison(current,point('b',50,''),'google').reason).toContain('实际连接 IP 未确认')
+  expect(siteComparison(current,point('b',50,'192.0.2.2'),'google').reason).toContain('条件不同')
   for(const b of [point('b',50,'192.0.2.2'),point('b',50,''),point('b',50,'192.0.2.1',5),{...prior,latencyPlan:undefined},{...prior,latencyPlan:{...prior.latencyPlan,timeout:3}}]){
     expect(siteDifference(current,b,'google')).toBe('不可比')
     expect(siteObservation(b,'google').value).toBe(50)

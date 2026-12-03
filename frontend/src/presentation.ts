@@ -10,7 +10,7 @@ export type HealthTone='good'|'warn'|'bad'|'empty'
 export interface SamplePoint {id:string;time:string;value:number|null;tone:HealthTone;description:string;label:string;error?:string;note?:string;executionState?:'cancelled'|'not_executed'}
 export interface SampleGroup {id:string;name:string;target:string;value:number|null;samples:SamplePoint[]}
 export interface TrendPoint {id:string;time:string;value:number|null;tone:HealthTone;description:string;samples?:SamplePoint[];sampleGroups?:SampleGroup[];attempts?:Attempt[];trigger?:'manual'|'scheduled'|'diagnostic'|'auto_pick'|'unknown';planned?:number;conditionKey?:string;source?:'manual'|'monitor';monitorSamples?:MonitorSample[];latencyTests?:LatencyTest[];oldConfig?:boolean;executionState?:string;persistenceState?:string;latencyPlan?:{target:string;count:number;timeout:number}}
-export function latencySampleState(sample:LatencyTest['samples'][number]):{tone:HealthTone;executionState?:'cancelled'|'not_executed';error?:string;note?:string} {
+export function latencySampleState(sample:Pick<LatencyTest['samples'][number],'success'|'error'>):{tone:HealthTone;executionState?:'cancelled'|'not_executed';error?:string;note?:string} {
  if(!sample.success&&sample.error?.includes('context canceled'))return {tone:'empty',executionState:'cancelled'}
  if(!sample.success&&(sample.error?.startsWith('未执行：物理出口')||/(?:^|:\s)ip version error$/i.test(sample.error||'')))return {tone:'empty',executionState:'not_executed'}
  if(!sample.success)return {tone:'bad',error:sample.error}

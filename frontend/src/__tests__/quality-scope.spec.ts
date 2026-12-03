@@ -12,7 +12,7 @@ import s5 from './fixtures/s5-saved-quality.json'
 const readQualityMock=vi.hoisted(()=>vi.fn())
 const localStorageItems=vi.hoisted(()=>new Map<string,string>())
 vi.mock('../nodeQuality',async importOriginal=>{const actual=await importOriginal<typeof import('../nodeQuality')>();return {...actual,readQuality:readQualityMock}})
-vi.mock('../api',async importOriginal=>{const actual=await importOriginal<typeof import('../api')>();return {...actual,api:{...actual.api,refreshJobs:vi.fn(async()=>[]),latencyHistory:vi.fn(async()=>({tests:[],has_more:false,complete:true})),measurementRounds:vi.fn(async()=>[]),createRound:vi.fn(async()=>undefined),finishRound:vi.fn(async()=>undefined),monitorSamples:vi.fn(async()=>({items:[],has_more:false,next_cursor:''})),latencySummaries:vi.fn(async()=>[]),attemptHistory:vi.fn(async()=>({attempts:[],has_more:false,complete:true})),jobs:vi.fn(async()=>[]),createJob:vi.fn(),jobAction:vi.fn(async()=>{}),startLatency:vi.fn(),batch:vi.fn(),batchProgress:vi.fn(),startAttempt:vi.fn(),attempt:vi.fn(),attemptAction:vi.fn()}}})
+vi.mock('../api',async importOriginal=>{const actual=await importOriginal<typeof import('../api')>();return {...actual,api:{...actual.api,observationScope:vi.fn(async(nodes:NodeScope[])=>nodes),refreshJobs:vi.fn(async()=>[]),latencyHistory:vi.fn(async()=>({tests:[],has_more:false,complete:true})),measurementRounds:vi.fn(async()=>[]),createRound:vi.fn(async()=>undefined),finishRound:vi.fn(async()=>undefined),monitorSamples:vi.fn(async()=>({items:[],has_more:false,next_cursor:''})),latencySummaries:vi.fn(async()=>[]),attemptHistory:vi.fn(async()=>({attempts:[],has_more:false,complete:true})),jobs:vi.fn(async()=>[]),createJob:vi.fn(),jobAction:vi.fn(async()=>{}),startLatency:vi.fn(),batch:vi.fn(),batchProgress:vi.fn(),startAttempt:vi.fn(),attempt:vi.fn(),attemptAction:vi.fn()}}})
 vi.hoisted(()=>Object.defineProperty(window,'localStorage',{configurable:true,value:{getItem:(k:string)=>localStorageItems.get(k)||null,setItem:(k:string,v:string)=>localStorageItems.set(k,v),removeItem:(k:string)=>localStorageItems.delete(k),clear:()=>localStorageItems.clear()}}))
 
 const stale:NodeOption={profile_id:'sub-a',node_key:'stale',node_identity_key:'stale-identity',config_revision_key:'stale-revision',profile_name:'机场 A',display_name:'旧范围节点',type:'trojan',country_code:'HK',country_flag:''}
@@ -63,6 +63,7 @@ it('shares reversed overlapping quality reads, including nodes queued by the oth
 
 it('rereads the complete status-filter scope after a saved observation invalidates its generation',async()=>{
  let saved=false
+ vi.mocked(api.observationScope).mockImplementation(async nodes=>nodes.map(n=>saved&&n.node_key===fresh[0].node_key?{...n,latency:{finished_at:at,median_ms:42}}:n))
  readQualityMock.mockImplementation(async(node:NodeOption)=>saved&&node.node_key===fresh[0].node_key?evidence(node,42):emptyEvidence(node))
  await attachSavedSnapshot()
  w!.nodes.value=fresh.slice(0,2);await flushPromises()
@@ -231,4 +232,57 @@ it('loads and sorts the full new node scope, then ignores a late result from the
  expect(wrapper.get('[role="status"]').text()).toContain(`已读固定范围 ${fresh.length} 个节点`)
  expect(wrapper.findAll('.hd-node strong').map(node=>node.text()).slice(0,3)).toEqual(['香港 · 01','香港 · 02','香港 · 03'])
  expect(api.startLatency).not.toHaveBeenCalled();expect(api.startAttempt).not.toHaveBeenCalled()
+})
+it('reads all 500 scope identities by bounded batch without scrolling and reuses a narrowed range',async()=>{
+ vi.mocked(api.observationScope).mockImplementation(async nodes=>nodes.map(n=>({...n,latency:{finished_at:at,median_ms:n.node_key==='b-499'?1500:55}})))
+ readQualityMock.mockImplementation(async(n:NodeOption)=>emptyEvidence(n))
+ await attachSavedSnapshot()
+ const many=Array.from({length:500},(_,i)=>({...fresh[0],node_key:'b-'+i,node_identity_key:'id-'+i,display_name:'线路 '+String(i).padStart(3,'0')}))
+ vi.mocked(api.observationScope).mockClear();readQualityMock.mockClear()
+ w!.nodes.value=many
+ await vi.waitFor(()=>expect(wrapper!.get('.observation-scope header').text()).toContain('已读 500 / 500'))
+ const calls=vi.mocked(api.observationScope).mock.calls
+ expect(calls.map(c=>c[0].length)).toEqual([64,64,64,64,64,64,64,52])
+ expect(new Set(calls.flatMap(c=>c[0].map(n=>n.node_key))).size).toBe(500)
+ expect(readQualityMock.mock.calls.length).toBeLessThan(64)
+ expect(wrapper!.get('.scope-anomaly').text()).toContain('线路 499')
+ const segment=wrapper!.get('.scope-proportions button.warn')
+ expect(segment.attributes('aria-label')).toContain('1 / 500')
+ await segment.trigger('click')
+ expect(wrapper!.findAll('[data-node-key]')).toHaveLength(1)
+ await wrapper!.get('.scope-states button.warn').trigger('click')
+ const reads=calls.length
+ w!.search.value='线路 49';await flushPromises()
+ expect(wrapper!.get('.observation-scope header').text()).toContain('已读 10 / 10')
+ expect(calls.length).toBe(reads)
+ expect(api.startLatency).not.toHaveBeenCalled();expect(api.startAttempt).not.toHaveBeenCalled()
+})
+
+it('discards late scope batches across revisions and distinguishes a failed or omitted read from an empty result',async()=>{
+ type Rows=Awaited<ReturnType<typeof api.observationScope>>
+ let release!:(rows:Rows)=>void
+ vi.mocked(api.observationScope).mockImplementationOnce(()=>new Promise(resolve=>release=resolve))
+ readQualityMock.mockImplementation(async(n:NodeOption)=>emptyEvidence(n))
+ await attachSavedSnapshot()
+ const oldSignal=vi.mocked(api.observationScope).mock.calls[0][4]
+ const current={...fresh[0],node_key:'other',config_revision_key:'new-rev'}
+ vi.mocked(api.observationScope).mockRejectedValueOnce(new Error('offline'))
+ w!.nodes.value=[current];await flushPromises()
+ expect(oldSignal?.aborted).toBe(true)
+ release([{...fresh[0],latency:{finished_at:at,median_ms:55}}]);await flushPromises()
+ const states=()=>wrapper!.get('.scope-states')
+ expect(states().get('.good b').text()).toBe('0')
+ expect(states().get('.unread b').text()).toBe('1')
+ vi.mocked(api.observationScope).mockResolvedValueOnce([])
+ await wrapper!.get('.observation-scope footer button').trigger('click');await flushPromises()
+ expect(states().get('.empty b').text()).toBe('0')
+ vi.mocked(api.observationScope).mockResolvedValueOnce([current])
+ await wrapper!.get('.observation-scope footer button').trigger('click');await flushPromises()
+ expect(states().get('.empty b').text()).toBe('1')
+ vi.mocked(api.observationScope).mockResolvedValueOnce([{...current,latency:{finished_at:at,median_ms:1300}}])
+ const before=vi.mocked(api.observationScope).mock.calls.length
+ w!.hours.value=168;await flushPromises()
+ expect(vi.mocked(api.observationScope).mock.calls.length).toBe(before+1)
+ expect(states().get('.warn b').text()).toBe('1')
+ expect(api.startLatency).not.toHaveBeenCalled()
 })

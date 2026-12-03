@@ -14,6 +14,10 @@ function newestAttempts(records:Attempt[]){return [...records].sort((a,b)=>(Date
 export function latestServices(records:Attempt[]){const seen=new Set<string>();return newestAttempts(records).filter(a=>{const id=a.service_id||a.rule.service_id;if(!id||seen.has(id))return false;seen.add(id);return true})}
 export function downloadEvidence(records:Attempt[]){const ordered=newestAttempts(records);return {latest:ordered[0],valid:ordered.find(a=>downloadSpeed(a)!==null)}}
 export function latencyReadComplete(e:QualityEvidence,g?:QualityGroup){return !!g&&e.reads[g.source==='monitor'?'monitor':'latency'].complete}
+export function latencySummaryHasIssue(med:number|null,failures:string[],notes:string[]){
+ const httpIssue=(message:string)=>/\bHTTP\s*(403|429|5\d\d)\b/i.test(message)
+ return failures.some(error=>!excludedError(error)||httpIssue(error))||notes.some(httpIssue)||(med!==null&&med>=1200)
+}
 export function qualityMatchesGate(e:QualityEvidence|undefined,g:QualityGroup|undefined,gate:string,until:string){
  if(gate==='all')return true;if(!e)return false
  if(gate==='download')return e.reads.download.complete&&!!downloadEvidence(e.downloads).valid
@@ -26,11 +30,9 @@ export function qualityMatchesGate(e:QualityEvidence|undefined,g:QualityGroup|un
   if(!e.reads.latency.complete&&!e.reads.monitor.complete)return false
   const latestTest=[...e.tests].sort((a,b)=>(Date.parse(b.finished_at)||0)-(Date.parse(a.finished_at)||0))[0]
   if(latestTest?.samples?.length){
-   const hasFail=latestTest.samples.some(s=>!s.success&&!excludedError(s.error))
-   const hasHttp=latestTest.samples.some(s=>/\bHTTP\s*(403|429|5\d\d)\b/i.test(s.error||''))
-   const okValues=latestTest.samples.filter(s=>s.success&&Number.isFinite(s.latency_ms)).map(s=>s.latency_ms).sort((a,b)=>a-b)
-   const med=median(okValues)
-   if(hasFail||hasHttp||(med!==null&&med>=1200))return true
+   const ok=latestTest.samples.filter(s=>s.success)
+   const med=median(ok.filter(s=>Number.isFinite(s.latency_ms)).map(s=>s.latency_ms))
+   if(latencySummaryHasIssue(med,latestTest.samples.filter(s=>!s.success).map(s=>s.error||''),ok.map(s=>s.error||'')))return true
   }
   return !!g&&((g.successRate!==null&&g.successRate<100)||(g.p50!==null&&g.p50>=1200))
  }

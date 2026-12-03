@@ -65,12 +65,26 @@ export function previousRound(points:TrendPoint[],a:TrendPoint|undefined,targets
     if(Date.parse(b.time)<Date.parse(a.time)&&measured.every(id=>comparableSite(a,b,id)))return b
   }
 }
-export function siteDifference(a:TrendPoint|undefined,b:TrendPoint|undefined,target:string) {
-  if(!a||!b)return '—'
+export function siteComparison(a:TrendPoint|undefined,b:TrendPoint|undefined,target:string) {
+  if(!a||!b)return {value:'—',reason:''}
   const av=siteObservation(a,target),bv=siteObservation(b,target)
-  if(av.value===null||bv.value===null||av.basis!==bv.basis||!comparableSite(a,b,target))return '不可比'
-  const diff=Math.round(av.value-bv.value)
-  return (diff>0?'+':'')+diff+' ms'
+  let reason=''
+  if(av.value===null||bv.value===null)reason='缺少站点实值'
+  else if(av.basis!==bv.basis)reason='取值口径不同'
+  else {
+    const left=siteCondition(a,target),right=siteCondition(b,target)
+    if((a.source&&b.source&&a.source!==b.source)||a.oldConfig||b.oldConfig)reason='来源或配置不可比'
+    else if(!left||!right){
+      const missingIP=[a,b].some(p=>p.latencyTests?.some(t=>sampleFor(t,target).length&&(!t.network_path?.node_server_ip||['unknown','unverified'].includes(t.network_path.node_server_ip))))
+      reason=missingIP?'条件证据不足 · 实际连接 IP 未确认':'条件证据不足 · 方法、路径或采样计划未确认'
+    }else if(left!==right)reason='条件不同 · 路径、配置或采样计划不一致'
+  }
+  if(reason)return {value:'不可比',reason}
+  const diff=Math.round(av.value!-bv.value!)
+  return {value:(diff>0?'+':'')+diff+' ms',reason:''}
+}
+export function siteDifference(a:TrendPoint|undefined,b:TrendPoint|undefined,target:string) {
+  return siteComparison(a,b,target).value
 }
 export function roundMethods(point:TrendPoint) {
   const methods=new Set(point.latencyTests?.map(t=>[t.method||'方法未知','v'+(t.method_version??'?'),t.network_path?.interface||'路径未知'].join(' ')))

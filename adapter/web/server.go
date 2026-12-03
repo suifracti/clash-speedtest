@@ -278,6 +278,7 @@ func (s *Server) buildHandler() http.Handler {
 	mux.HandleFunc("GET /api/monitor/timeline", s.handleGetNodeTimelineSamples)
 	mux.HandleFunc("GET /api/monitor/facets", s.handleGetMonitorFacets)
 	mux.HandleFunc("GET /api/history/node-revisions", s.handleListNodeHistoryRevisions)
+	mux.HandleFunc("POST /api/history/observation-scope", s.handleObservationScope)
 	mux.HandleFunc("GET /api/history/latency-scopes", s.handleListLatencyHistoryScopes)
 
 	// Workbench: stable-identity, single-node latency history.
@@ -1454,6 +1455,24 @@ func (s *Server) handleGetWorkbenchLatencyTest(w http.ResponseWriter, r *http.Re
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) handleObservationScope(w http.ResponseWriter, r *http.Request) {
+	var query history.ObservationQuery
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(&query); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid observation scope")
+		return
+	}
+	rows, err := s.app.ReadObservationScope(r.Context(), query)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if monitor.IsValidationError(err) {
+			status = http.StatusBadRequest
+		}
+		writeError(w, status, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
 }
 
 func (s *Server) handleListLatencyHistoryScopes(w http.ResponseWriter, r *http.Request) {

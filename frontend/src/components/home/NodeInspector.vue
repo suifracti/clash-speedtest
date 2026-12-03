@@ -31,7 +31,7 @@ const props=defineProps<{reading?:ObservationReading;node:NodeOption;exitOnly?:b
 const emit=defineEmits<{(e:'change-reading',patch:Partial<ObservationReading>):void;(e:'refresh-clash-usage'):void;(e:'collapse'):void}>()
 const w=useWorkspace(),m=inject(homeModelKey)!
 const selectionAvailable=computed(()=>!props.readOnly&&w.proxyNodes.value.some(n=>key(n)===key(props.node)&&n.node_key===props.node.node_key))
-const inspector=ref<HTMLElement>()
+const inspector=ref<HTMLElement>(),comparisonAnchor=ref<HTMLElement>()
 function jumpTo(section:string){
  const root=inspector.value,target=root?.querySelector<HTMLElement>('.hd-'+section);if(!root||!target)return
  const scroll=root.closest<HTMLElement>('.modal-body')||root,context=root.querySelector<HTMLElement>('.hd-ins-context')
@@ -219,10 +219,11 @@ function run(){if(props.readOnly)return;m.closeHover();activeSection.value==='ex
       </button>
     </nav>
     <nav class="hd-reader-times" aria-label="阅读时间"><button v-for="item in readingTimes" :key="item.id" :aria-pressed="readingState.time===item.id" @click="changeReading({time:item.id})">{{item.label}}</button></nav>
+    <div ref="comparisonAnchor"></div>
     </div>
     <p v-if="contextNotice" class="hd-reader-notice" :class="{warn:readOnly}" role="status">{{contextNotice}}</p>
     <div v-if="activeSection!=='exit'" class="hd-ins-verdict" :class="verdict.tone"><strong>{{verdict.label}}</strong><span>{{verdict.detail}}</span></div>
-    <LatencyObservation v-if="shows('latency')" :points="readerPoints" :reading="readingState" :target-ids="w.displayTargets.value" :pending="m.historyPlaceholder(node,'latency')" @change="changeReading"/>
+    <LatencyObservation :context-target="comparisonAnchor" v-if="shows('latency')" :points="readerPoints" :reading="readingState" :target-ids="w.displayTargets.value" :pending="m.historyPlaceholder(node,'latency')" @change="changeReading"/>
     <section v-if="readingState.time==='monitor'" class="hd-ins-block hd-monitor-reading">
       <h3>持续监测</h3>
       <p v-if="w.jobsRead.value!=='ready'">任务状态尚未确认</p>

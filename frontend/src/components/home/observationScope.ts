@@ -1,6 +1,6 @@
-import {downloadTone, type NodeOption} from '../../domain'
+import {downloadTone, type Attempt, type NodeScope, type NodeOption} from '../../domain'
 import {exitLanding} from '../../exitLanding'
-import {attemptObservedAt, downloadEvidence, latestServices, qualityMatchesGate, type QualityEvidence} from '../../nodeQuality'
+import {attemptObservedAt, latestServices, latencySummaryHasIssue} from '../../nodeQuality'
 import {unlockResult} from '../../unlock'
 import {serviceIsProfile} from '../../sharedResults'
 import {latencySampleState} from '../../presentation'
@@ -11,23 +11,28 @@ export type Business=keyof typeof businesses
 export type Segment=keyof typeof segmentLabels
 export interface ScopeReading {segment:Segment;at:string}
 
-export function scopeReading(node:NodeOption,business:Business,e?:QualityEvidence):ScopeReading {
-  const kind=business==='exit'?'service':business
-  if(!e?.reads[kind]?.complete)return {segment:'unread',at:''}
+export interface ObservationRow extends NodeScope {
+  latency?:{finished_at:string;median_ms:number|null;failures?:string[];notes?:string[]}
+  attempts?:Omit<Attempt,keyof NodeScope>[]
+}
+
+export function scopeReading(node:NodeOption,business:Business,row:ObservationRow):ScopeReading {
   if(business==='latency'){
-    const latest=e.tests.reduce<(typeof e.tests)[number]|undefined>((a,b)=>!a||Date.parse(b.finished_at)>Date.parse(a.finished_at)?b:a,undefined)
-    const at=latest?.finished_at||''
-    const samples=latest?.samples?.filter(s=>latencySampleState(s).tone!=='empty')||[]
-    if(!samples.length)return {segment:'empty',at}
-    if(samples.every(s=>!s.success))return {segment:'bad',at}
-    const issue=qualityMatchesGate(e,undefined,'latency_issue',e.until)
-    return {segment:issue||latest?.persistence_state==='failed'?'warn':'good',at}
+    const latest=row.latency,at=latest?.finished_at||''
+    if(!latest)return {segment:'empty',at}
+    const failures=latest.failures||[]
+    if(latest.median_ms===null){
+      const measured=failures.some(error=>latencySampleState({success:false,error}).tone!=='empty')
+      return {segment:measured?'bad':'empty',at}
+    }
+    return {segment:latencySummaryHasIssue(latest.median_ms,failures,latest.notes||[])?'warn':'good',at}
   }
+  const attempts=(row.attempts||[]).map(a=>({...node,...a}))
   if(business==='download'){
-    const {latest}=downloadEvidence(e.downloads)
+    const latest=attempts[0]
     return latest?{segment:downloadTone(latest),at:attemptObservedAt(latest)}:{segment:'empty',at:''}
   }
-  const records=latestServices(e.services).filter(a=>Boolean(serviceIsProfile(a))===(business==='exit'))
+  const records=latestServices(attempts).filter(a=>Boolean(serviceIsProfile(a))===(business==='exit'))
   const at=records.length?attemptObservedAt(records[0]):''
   if(business==='exit'){
     const landing=exitLanding(node,records)
